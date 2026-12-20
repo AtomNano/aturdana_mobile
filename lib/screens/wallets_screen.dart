@@ -248,6 +248,116 @@ class _WalletsScreenState extends State<WalletsScreen> {
     );
   }
 
+  Future<void> _openOpnameDialog(AccountModel acc) async {
+    final ctrl = TextEditingController(
+      text: RupiahFormatter.format(acc.balance, withPrefix: false),
+    );
+    final noteCtrl = TextEditingController(text: 'Opname saldo fisik');
+    int actualVal = acc.balance;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final diff = actualVal - acc.balance;
+          final diffColor = diff == 0
+              ? AppColors.income
+              : (diff > 0 ? AppColors.income : AppColors.expense);
+          final diffText = diff == 0
+              ? 'Saldo sudah cocok ✓'
+              : (diff > 0
+                  ? 'Selisih +${RupiahFormatter.format(diff)} (dicatat Pemasukan Penyesuaian)'
+                  : 'Selisih -${RupiahFormatter.format(diff.abs())} (dicatat Pengeluaran Penyesuaian)');
+
+          return AlertDialog(
+            title: Text('Opname Cepat · ${acc.name}'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Saldo tercatat di aplikasi: ${RupiahFormatter.format(acc.balance)}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  RupiahInputField(
+                    controller: ctrl,
+                    label: 'Saldo Nyata Saat Ini (M-Banking / Tunai)',
+                    autofocus: true,
+                    onChangedValue: (v) => setDialogState(() => actualVal = v),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: diffColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      diffText,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: diffColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Catatan Opname',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size(120, 42),
+                ),
+                onPressed: diff == 0
+                    ? null
+                    : () async {
+                        await FinanceService.instance.opnameAccountBalance(
+                          account: acc,
+                          actualPhysicalBalance: actualVal,
+                          note: noteCtrl.text.trim(),
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        await _load();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Opname "${acc.name}" berhasil disimpan (${RupiahFormatter.format(actualVal)})',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                child: const Text('Simpan Opname'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _confirmDeleteWallet(AccountModel acc) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -416,27 +526,65 @@ class _WalletsScreenState extends State<WalletsScreen> {
                                       color: AppColors.textMuted,
                                     ),
                                   ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(0, 34),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        foregroundColor: AppColors.primary,
+                                        side: BorderSide(
+                                          color: AppColors.primary
+                                              .withValues(alpha: 0.45),
+                                        ),
+                                      ),
+                                      onPressed: () => _openOpnameDialog(a),
+                                      icon: const Icon(Icons.tune_rounded,
+                                          size: 15),
+                                      label: const Text('Opname Saldo',
+                                          style: TextStyle(fontSize: 11.5)),
+                                    ),
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(0, 34),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                      ),
+                                      onPressed: () => _openWalletForm(edit: a),
+                                      icon: const Icon(Icons.edit_outlined,
+                                          size: 15),
+                                      label: const Text('Edit',
+                                          style: TextStyle(fontSize: 11.5)),
+                                    ),
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(0, 34),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        foregroundColor: AppColors.expense,
+                                        side: BorderSide(
+                                          color: AppColors.expense
+                                              .withValues(alpha: 0.4),
+                                        ),
+                                      ),
+                                      onPressed: () => _confirmDeleteWallet(a),
+                                      icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 15),
+                                      label: const Text('Hapus',
+                                          style: TextStyle(fontSize: 11.5)),
+                                    ),
+                                  ],
+                                ),
                               ],
                             ),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.edit_outlined, size: 20),
-                                tooltip: 'Edit Dompet',
-                                onPressed: () => _openWalletForm(edit: a),
-                              ),
-                              IconButton(
-                                icon: const Icon(
-                                  Icons.delete_outline_rounded,
-                                  size: 20,
-                                  color: AppColors.expense,
-                                ),
-                                tooltip: 'Hapus Dompet',
-                                onPressed: () => _confirmDeleteWallet(a),
-                              ),
-                            ],
                           ),
                         ),
                       ),
