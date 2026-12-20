@@ -57,6 +57,65 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
     }
   }
 
+  Future<void> _openSalaryCalculator() async {
+    final salaryCtrl = TextEditingController();
+    int salary = 0;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            decoration: BoxDecoration(
+              color: AppColors.cardBg(ctx),
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Kalkulator Saran Gaji 50 / 30 / 20',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Alat bantu hitung proporsi gaji (tidak membuat pos budget otomatis tanpa izin Anda).',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.mutedText(ctx),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                RupiahInputField(
+                  controller: salaryCtrl,
+                  label: 'Penghasilan / Gaji Bulanan',
+                  autofocus: true,
+                  onChangedValue: (v) => setModalState(() => salary = v),
+                ),
+                const SizedBox(height: 16),
+                _CalcRow('50% Kebutuhan Pokok', (salary * 0.5).round(), AppColors.primary),
+                const SizedBox(height: 8),
+                _CalcRow('30% Keinginan & Gaya Hidup', (salary * 0.3).round(), AppColors.warning),
+                const SizedBox(height: 8),
+                _CalcRow('20% Tabungan / Dana Darurat', (salary * 0.2).round(), AppColors.income),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Tutup Kalkulator'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openAddBudget({BudgetPocketModel? edit}) async {
     final categories =
         await FinanceService.instance.getCategories(type: 'expense');
@@ -79,9 +138,10 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
           padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
           child: Container(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            decoration: BoxDecoration(
+              color: AppColors.cardBg(ctx),
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(24)),
             ),
             child: Form(
               key: formKey,
@@ -156,172 +216,242 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
     final totalLimit = _budgets.fold<int>(0, (s, b) => s + b.limitAmount);
     final totalSpent = _budgets.fold<int>(0, (s, b) => s + b.spentAmount);
     final totalRemaining = totalLimit - totalSpent;
-    final unallocatedCash = _usableOperational -
-        (totalRemaining > 0 ? totalRemaining : 0);
+    final unallocatedCash =
+        _usableOperational - (totalRemaining > 0 ? totalRemaining : 0);
     final monthName = DateFormat('MMMM yyyy', 'id_ID').format(_period);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Budget · $monthName'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add_circle_outline),
-            tooltip: 'Tambah Pos Budget',
-            onPressed: () => _openAddBudget(),
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  RichText(
+                    text: TextSpan(
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.titleText(context),
+                      ),
+                      children: const [
+                        TextSpan(text: 'Budget '),
+                        TextSpan(
+                          text: 'Tracker',
+                          style: TextStyle(color: AppColors.primary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    monthName,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.mutedText(context),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(40, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    onPressed: _openSalaryCalculator,
+                    icon: const Icon(Icons.calculate_outlined, size: 16),
+                    label: const Text('50/30/20', style: TextStyle(fontSize: 11.5)),
+                  ),
+                  const SizedBox(width: 6),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(40, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    onPressed: () => _openAddBudget(),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('Pos', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          FormulaInfoCard(
+            title: 'Total Limit vs Terpakai',
+            valueText:
+                '${RupiahFormatter.format(totalSpent)} / ${RupiahFormatter.format(totalLimit)}',
+            formulaText:
+                'Sisa Jatah: ${RupiahFormatter.format(totalRemaining)} (Total Limit - Pengeluaran kategori ber-budget di bulan ini).',
+            accentColor:
+                totalRemaining < 0 ? AppColors.expense : AppColors.primary,
+            icon: Icons.pie_chart_rounded,
+          ),
+          const SizedBox(height: 10),
+          FormulaInfoCard(
+            title: 'Kecukupan Saldo Nyata (Unallocated Cash)',
+            valueText: RupiahFormatter.format(unallocatedCash),
+            formulaText:
+                'Rumus: Saldo Operasional Siap Pakai (${RupiahFormatter.format(_usableOperational)}) - Sisa Pos Budget (${RupiahFormatter.format(totalRemaining > 0 ? totalRemaining : 0)}).',
+            accentColor:
+                unallocatedCash < 0 ? AppColors.warning : AppColors.income,
+            icon: Icons.account_balance_wallet_outlined,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Daftar Pos Budget (${_budgets.length})',
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w800,
+              color: AppColors.titleText(context),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (_budgets.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Text(
+                  'Belum ada pos budget bulan ini. AturDana tidak membuat angka tebakan otomatis—silakan tekan "+ Pos" untuk menetapkan limit sesuai kebutuhan Anda.',
+                  style: TextStyle(
+                    color: AppColors.mutedText(context),
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            )
+          else
+            ..._budgets.map((b) {
+              final isOver = b.remainingAmount < 0;
+              final barColor = isOver
+                  ? AppColors.expense
+                  : (b.usageRatio >= 0.8
+                      ? AppColors.warning
+                      : AppColors.primary);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                b.categoryName ?? 'Kategori',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              onPressed: () => _openAddBudget(edit: b),
+                            ),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                size: 18,
+                                color: AppColors.textMuted,
+                              ),
+                              onPressed: () async {
+                                if (b.id != null) {
+                                  await FinanceService.instance
+                                      .deleteBudget(b.id!);
+                                  widget.onChanged();
+                                  await _load();
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            value: b.usageRatio.clamp(0.0, 1.0),
+                            minHeight: 8,
+                            backgroundColor: AppColors.cardBorder(context),
+                            valueColor: AlwaysStoppedAnimation(barColor),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Terpakai: ${RupiahFormatter.format(b.spentAmount)}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.mutedText(context),
+                              ),
+                            ),
+                            Text(
+                              isOver
+                                  ? 'Lebih: ${RupiahFormatter.format(b.remainingAmount.abs())}'
+                                  : 'Sisa: ${RupiahFormatter.format(b.remainingAmount)}',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: barColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+}
+
+class _CalcRow extends StatelessWidget {
+  final String label;
+  final int amount;
+  final Color color;
+
+  const _CalcRow(this.label, this.amount, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+          Text(
+            RupiahFormatter.format(amount),
+            style: TextStyle(
+              fontWeight: FontWeight.w900,
+              fontSize: 14,
+              color: color,
+            ),
           ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-                children: [
-                  FormulaInfoCard(
-                    title: 'Total Limit vs Terpakai',
-                    valueText:
-                        '${RupiahFormatter.format(totalSpent)} / ${RupiahFormatter.format(totalLimit)}',
-                    formulaText:
-                        'Sisa Jatah: ${RupiahFormatter.format(totalRemaining)} (Total Limit - Pengeluaran kategori ber-budget di bulan ini).',
-                    accentColor: totalRemaining < 0
-                        ? AppColors.expense
-                        : AppColors.primary,
-                    icon: Icons.pie_chart_rounded,
-                  ),
-                  const SizedBox(height: 10),
-                  FormulaInfoCard(
-                    title: 'Kecukupan Saldo Nyata (Unallocated Cash)',
-                    valueText: RupiahFormatter.format(unallocatedCash),
-                    formulaText:
-                        'Rumus: Saldo Operasional Siap Pakai (${RupiahFormatter.format(_usableOperational)}) - Sisa Pos Budget (${RupiahFormatter.format(totalRemaining > 0 ? totalRemaining : 0)}). Negatif berarti sisa budget melebihi uang tunai nyata.',
-                    accentColor: unallocatedCash < 0
-                        ? AppColors.warning
-                        : AppColors.income,
-                    icon: Icons.account_balance_wallet_outlined,
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Daftar Pos Budget',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => _openAddBudget(),
-                        icon: const Icon(Icons.add, size: 18),
-                        label: const Text('Tambah Pos'),
-                      ),
-                    ],
-                  ),
-                  if (_budgets.isEmpty)
-                    const Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(18),
-                        child: Text(
-                          'Belum ada pos budget bulan ini. AturDana tidak membuat angka tebakan otomatis—silakan tambah pos sesuai kebutuhan Anda.',
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    ..._budgets.map((b) {
-                      final isOver = b.remainingAmount < 0;
-                      final barColor = isOver
-                          ? AppColors.expense
-                          : (b.usageRatio >= 0.8
-                              ? AppColors.warning
-                              : AppColors.primary);
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        b.categoryName ?? 'Kategori',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 15,
-                                        ),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.edit_outlined, size: 18),
-                                      onPressed: () => _openAddBudget(edit: b),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.delete_outline,
-                                        size: 18,
-                                        color: AppColors.textMuted,
-                                      ),
-                                      onPressed: () async {
-                                        if (b.id != null) {
-                                          await FinanceService.instance
-                                              .deleteBudget(b.id!);
-                                          widget.onChanged();
-                                          await _load();
-                                        }
-                                      },
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(6),
-                                  child: LinearProgressIndicator(
-                                    value: b.usageRatio.clamp(0.0, 1.0),
-                                    minHeight: 8,
-                                    backgroundColor: AppColors.border,
-                                    valueColor: AlwaysStoppedAnimation(barColor),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      'Terpakai: ${RupiahFormatter.format(b.spentAmount)}',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: AppColors.textSecondary,
-                                      ),
-                                    ),
-                                    Text(
-                                      isOver
-                                          ? 'Lebih: ${RupiahFormatter.format(b.remainingAmount.abs())}'
-                                          : 'Sisa: ${RupiahFormatter.format(b.remainingAmount)}',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: barColor,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                ],
-              ),
-            ),
     );
   }
 }

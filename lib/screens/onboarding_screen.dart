@@ -71,43 +71,52 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppColors.primaryLight,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: const Icon(
-                    Icons.account_balance_wallet_rounded,
-                    size: 36,
-                    color: AppColors.primaryDark,
-                  ),
+                Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Image.asset(
+                        'assets/images/logo-aturdana-icon.png',
+                        width: 52,
+                        height: 52,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    RichText(
+                      text: TextSpan(
+                        style: TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.titleText(context),
+                        ),
+                        children: const [
+                          TextSpan(text: 'Atur'),
+                          TextSpan(
+                            text: 'Dana',
+                            style: TextStyle(color: AppColors.primary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Selamat Datang di AturDana',
+                const SizedBox(height: 14),
+                Text(
+                  '100% lokal & offline di HP Anda. Tanpa login Google, tanpa kuota, tampilan & fitur selaras dengan Website AturDana.',
                   style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary,
+                    fontSize: 13.5,
+                    color: AppColors.bodyText(context),
+                    height: 1.45,
                   ),
                 ),
-                const SizedBox(height: 6),
-                const Text(
-                  '100% lokal & offline di HP Anda. Tanpa login Google, tanpa kuota, data tetap sepenuhnya milik Anda.',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: AppColors.textSecondary,
-                    height: 1.4,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                const Text(
+                const SizedBox(height: 22),
+                Text(
                   'Nama Profil Lokal',
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.bodyText(context),
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -122,13 +131,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       ? 'Masukkan nama Anda'
                       : null,
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.border),
+                    color: AppColors.cardBg(context),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: AppColors.cardBorder(context)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -137,16 +146,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         'Dompet Pertama Anda',
                         style: TextStyle(
                           fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
                       const SizedBox(height: 4),
-                      const Text(
+                      Text(
                         'Anda bisa menambah rekening bank / e-wallet lain kapan saja nanti.',
                         style: TextStyle(
                           fontSize: 12,
-                          color: AppColors.textSecondary,
+                          color: AppColors.mutedText(context),
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -166,12 +174,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   title: const Text(
                     'Aktifkan Kunci PIN Lokal (6 Digit)',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                   ),
                   subtitle: const Text(
                     'Menjaga privasi data keuangan saat HP dibuka orang lain',
@@ -200,7 +208,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     },
                   ),
                 ],
-                const SizedBox(height: 24),
+                const SizedBox(height: 22),
                 ElevatedButton.icon(
                   onPressed: _saving ? null : _submit,
                   icon: _saving
@@ -213,7 +221,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           ),
                         )
                       : const Icon(Icons.arrow_forward_rounded),
-                  label: Text(_saving ? 'Menyiapkan...' : 'Mulai Gunakan AturDana'),
+                  label: Text(
+                    _saving ? 'Menyiapkan...' : 'Mulai Gunakan AturDana',
+                  ),
                 ),
               ],
             ),

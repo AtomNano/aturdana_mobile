@@ -16,7 +16,6 @@ class DatabaseHelper {
     return _db!;
   }
 
-  /// Untuk unit test (in-memory database)
   Future<void> initForTest(Database db) async {
     _db = db;
   }
@@ -31,7 +30,7 @@ class DatabaseHelper {
     final fullPath = p.join(dbPath, 'aturdana_local_v1.db');
     return openDatabase(
       fullPath,
-      version: 1,
+      version: 2,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -39,7 +38,35 @@ class DatabaseHelper {
         await createSchema(db);
         await seedDefaultCategories(db);
       },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _createRecurringTable(db);
+        }
+      },
     );
+  }
+
+  static Future<void> _createRecurringTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS recurring_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sync_uuid TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'expense',
+        amount INTEGER NOT NULL,
+        account_id INTEGER NOT NULL,
+        category_id INTEGER,
+        book_type TEXT NOT NULL DEFAULT 'personal',
+        day_of_month INTEGER NOT NULL DEFAULT 1,
+        last_executed_ym TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        is_dirty INTEGER NOT NULL DEFAULT 1,
+        FOREIGN KEY (account_id) REFERENCES accounts(id),
+        FOREIGN KEY (category_id) REFERENCES categories(id)
+      )
+    ''');
   }
 
   static Future<void> createSchema(Database db) async {
@@ -69,7 +96,7 @@ class DatabaseHelper {
         name TEXT NOT NULL,
         type TEXT NOT NULL,
         icon TEXT NOT NULL DEFAULT 'category',
-        color TEXT NOT NULL DEFAULT '#0F766E',
+        color TEXT NOT NULL DEFAULT '#F97316',
         updated_at TEXT NOT NULL,
         deleted_at TEXT,
         is_dirty INTEGER NOT NULL DEFAULT 1
@@ -179,6 +206,8 @@ class DatabaseHelper {
       )
     ''');
 
+    await _createRecurringTable(db);
+
     await db.execute(
       'CREATE INDEX idx_tx_date ON transactions(date DESC, id DESC)',
     );
@@ -212,17 +241,19 @@ class DatabaseHelper {
       ('Sedekah & Sosial', 'volunteer_activism', '#059669'),
       ('Hiburan & Hobi', 'movie', '#9333EA'),
       ('Cicilan & Tagihan', 'receipt_long', '#B91C1C'),
-      ('Operasional Bisnis', 'storefront', '#6D28D9'),
+      ('Operasional Bisnis', 'storefront', '#059669'),
+      ('Penyesuaian Opname', 'tune', '#64748B'),
       ('Lainnya', 'more_horiz', '#64748B'),
     ];
 
     final incomeCategories = [
       ('Gaji', 'payments', '#059669'),
       ('Bonus & THR', 'card_giftcard', '#10B981'),
-      ('Omset Bisnis', 'store', '#7C3AED'),
-      ('Freelance & Proyek', 'work', '#0D9488'),
+      ('Omset Bisnis', 'store', '#059669'),
+      ('Freelance & Proyek', 'work', '#F97316'),
       ('Hadiah & Pemberian', 'redeem', '#16A34A'),
       ('Dividen & Bunga', 'trending_up', '#0284C7'),
+      ('Penyesuaian Opname', 'tune', '#64748B'),
       ('Pemasukan Lainnya', 'add_circle', '#475569'),
     ];
 

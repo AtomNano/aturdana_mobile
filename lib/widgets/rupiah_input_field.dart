@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
 
-/// Komponen input nominal uang wajib AturDana:
-/// - Prefix "Rp" yang jelas di sisi kiri
+/// Komponen input nominal uang wajib AturDana (Light & Dark Mode):
+/// - Prefix "Rp" oranye lembut khas AturDana
 /// - Keyboard angka (TextInputType.number)
 /// - Format titik ribuan otomatis real-time (100.000, 1.500.000)
 /// - Konfirmasi skala nominal di bawah input: "Rp 150.000 (150 Ribu)"
@@ -60,10 +60,10 @@ class _RupiahInputFieldState extends State<RupiahInputField> {
       children: [
         Text(
           widget.label,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: AppColors.textSecondary,
+            fontWeight: FontWeight.w700,
+            color: AppColors.bodyText(context),
           ),
         ),
         const SizedBox(height: 6),
@@ -72,10 +72,10 @@ class _RupiahInputFieldState extends State<RupiahInputField> {
           autofocus: widget.autofocus,
           keyboardType: TextInputType.number,
           inputFormatters: [ThousandsSeparatorInputFormatter()],
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textPrimary,
+            fontWeight: FontWeight.w800,
+            color: AppColors.titleText(context),
           ),
           decoration: InputDecoration(
             hintText: widget.hintText ?? '0',
@@ -84,17 +84,17 @@ class _RupiahInputFieldState extends State<RupiahInputField> {
               alignment: Alignment.center,
               margin: const EdgeInsets.only(right: 8),
               decoration: const BoxDecoration(
-                color: AppColors.primaryLight,
+                color: AppColors.orangeSoft,
                 borderRadius: BorderRadius.horizontal(
-                  left: Radius.circular(11),
+                  left: Radius.circular(13),
                 ),
               ),
               child: const Text(
                 'Rp',
                 style: TextStyle(
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w900,
                   fontSize: 15,
-                  color: AppColors.primaryDark,
+                  color: AppColors.primary,
                 ),
               ),
             ),
@@ -121,10 +121,10 @@ class _RupiahInputFieldState extends State<RupiahInputField> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight:
-                      _currentValue == 0 ? FontWeight.w400 : FontWeight.w600,
+                      _currentValue == 0 ? FontWeight.w400 : FontWeight.w700,
                   color: _currentValue == 0
-                      ? AppColors.textMuted
-                      : AppColors.primaryDark,
+                      ? AppColors.mutedText(context)
+                      : AppColors.primary,
                 ),
               ),
             ),

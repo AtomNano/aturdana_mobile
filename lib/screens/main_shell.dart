@@ -1,10 +1,20 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
+import '../widgets/aturdana_drawer.dart';
 import '../widgets/transaction_sheet.dart';
 import 'budgets_screen.dart';
+import 'business_book_screen.dart';
+import 'categories_screen.dart';
 import 'dashboard_screen.dart';
+import 'debts_screen.dart';
+import 'emergency_fund_screen.dart';
 import 'more_screen.dart';
+import 'plans_screen.dart';
+import 'recurring_screen.dart';
+import 'reports_screen.dart';
+import 'targets_screen.dart';
 import 'transactions_screen.dart';
+import 'wallets_screen.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -14,34 +24,89 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   int _tabIndex = 0;
-  String _bookType = 'all'; // all, personal, business
+  String _bookType = 'all'; // all, personal, business, custodial
   int _refreshToken = 0;
 
   void _triggerRefresh() {
     setState(() => _refreshToken++);
   }
 
-  Future<void> _openQuickAdd() async {
+  Future<void> _openQuickAdd({String initialType = 'expense', bool atmPreset = false}) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => TransactionSheet(
-        defaultBookType: _bookType == 'business' ? 'business' : 'personal',
+        defaultBookType: _bookType == 'business'
+            ? 'business'
+            : (_bookType == 'custodial' ? 'custodial' : 'personal'),
+        initialType: initialType,
+        atmWithdrawPreset: atmPreset,
         onSaved: _triggerRefresh,
+      ),
+    );
+  }
+
+  Future<void> _pushPage(Widget page) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    _triggerRefresh();
+  }
+
+  void _showGuideDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Panduan Singkat AturDana'),
+        content: const SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '1. Buku Kas (Semua / Pribadi / Bisnis / Kos): pisahkan uang pribadi, bisnis, dan dana titipan kos agar tidak tercampur.',
+                style: TextStyle(fontSize: 13, height: 1.45),
+              ),
+              SizedBox(height: 8),
+              Text(
+                '2. Uang Siap Pakai & Aman/Hari: dihitung dari dompet Operasional dikurangi saldo ditahan, lalu dibagi sisa hari bulan ini.',
+                style: TextStyle(fontSize: 13, height: 1.45),
+              ),
+              SizedBox(height: 8),
+              Text(
+                '3. Menu Lengkap di Sidebar (☰): akses Dompet & Opname, Jadwal Rutin, Rencana Belanja, Dana Darurat, Buku Bisnis, Hutang/Piutang, Kategori, dan Backup JSON.',
+                style: TextStyle(fontSize: 13, height: 1.45),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Mengerti'),
+          ),
+        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppColors.isDark(context);
+
     final pages = [
       DashboardScreen(
         bookType: _bookType,
         onBookChanged: (b) => setState(() => _bookType = b),
         refreshToken: _refreshToken,
         onRequestRefresh: _triggerRefresh,
+        onQuickAction: (type, atm) =>
+            _openQuickAdd(initialType: type, atmPreset: atm),
+        onOpenWallets: () => _pushPage(const WalletsScreen()),
+        onOpenRecurring: () => _pushPage(const RecurringScreen()),
+        onOpenReports: () => _pushPage(const ReportsScreen()),
+        onOpenEmergency: () => _pushPage(const EmergencyFundScreen()),
       ),
       TransactionsScreen(
         bookType: _bookType,
@@ -56,20 +121,109 @@ class _MainShellState extends State<MainShell> {
     ];
 
     return Scaffold(
+      key: _scaffoldKey,
+      drawer: AturDanaDrawer(
+        activeTabIndex: _tabIndex,
+        onSelectTab: (i) => setState(() => _tabIndex = i),
+        onOpenWallets: () => _pushPage(const WalletsScreen()),
+        onOpenTargets: () => _pushPage(const TargetsScreen()),
+        onOpenPlans: () => _pushPage(const PlansScreen()),
+        onOpenEmergency: () => _pushPage(const EmergencyFundScreen()),
+        onOpenRecurring: () => _pushPage(const RecurringScreen()),
+        onOpenBusiness: () => _pushPage(const BusinessBookScreen()),
+        onOpenDebts: () => _pushPage(const DebtsScreen()),
+        onOpenReports: () => _pushPage(const ReportsScreen()),
+        onOpenCategories: () => _pushPage(const CategoriesScreen()),
+      ),
+      // Header Persis Website Mobile AturDana!
+      appBar: AppBar(
+        backgroundColor: AppColors.headerBg(context),
+        leading: IconButton(
+          icon: const Icon(Icons.menu_rounded, size: 26),
+          tooltip: 'Menu Sidebar',
+          onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+        ),
+        titleSpacing: 0,
+        title: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset(
+                'assets/images/logo-aturdana-icon.png',
+                width: 30,
+                height: 30,
+                fit: BoxFit.contain,
+              ),
+            ),
+            const SizedBox(width: 8),
+            RichText(
+              text: TextSpan(
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.titleText(context),
+                ),
+                children: const [
+                  TextSpan(text: 'Atur'),
+                  TextSpan(
+                    text: 'Dana',
+                    style: TextStyle(color: AppColors.primary),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          // Tombol Panduan persis header website
+          _HeaderIconBtn(
+            icon: Icons.help_outline_rounded,
+            color: AppColors.primary,
+            tooltip: 'Panduan',
+            onTap: _showGuideDialog,
+          ),
+          const SizedBox(width: 6),
+          // Tombol Toggle Dark/Light Mode persis header website
+          _HeaderIconBtn(
+            icon: isDark ? Icons.wb_sunny_rounded : Icons.dark_mode_rounded,
+            color: isDark ? Colors.amber : AppColors.textMuted,
+            tooltip: 'Ganti Tema Gelap / Terang',
+            onTap: () => ThemeController.instance.toggle(),
+          ),
+          const SizedBox(width: 12),
+        ],
+      ),
       body: IndexedStack(index: _tabIndex, children: pages),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _openQuickAdd,
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        elevation: 3,
-        shape: const CircleBorder(),
-        tooltip: 'Catat Cepat',
-        child: const Icon(Icons.add_rounded, size: 30),
+      floatingActionButton: Container(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: const LinearGradient(
+            colors: [AppColors.primary, AppColors.primaryDark],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.primary.withValues(alpha: 0.38),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: FloatingActionButton(
+          onPressed: () => _openQuickAdd(initialType: 'expense'),
+          backgroundColor: Colors.transparent,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: const CircleBorder(),
+          tooltip: 'Catat Transaksi',
+          child: const Icon(Icons.add_rounded, size: 30),
+        ),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       bottomNavigationBar: BottomAppBar(
-        color: Colors.white,
-        surfaceTintColor: Colors.white,
+        color: AppColors.headerBg(context),
+        surfaceTintColor: Colors.transparent,
         elevation: 8,
         notchMargin: 8,
         shape: const CircularNotchedRectangle(),
@@ -78,18 +232,18 @@ class _MainShellState extends State<MainShell> {
           child: Row(
             children: [
               _NavButton(
-                icon: Icons.home_rounded,
-                label: 'Beranda',
+                icon: Icons.grid_view_rounded,
+                label: 'Dashboard',
                 active: _tabIndex == 0,
                 onTap: () => setState(() => _tabIndex = 0),
               ),
               _NavButton(
-                icon: Icons.receipt_long_rounded,
+                icon: Icons.swap_horiz_rounded,
                 label: 'Arus Kas',
                 active: _tabIndex == 1,
                 onTap: () => setState(() => _tabIndex = 1),
               ),
-              const SizedBox(width: 48), // Ruang untuk FAB Tengah
+              const SizedBox(width: 48),
               _NavButton(
                 icon: Icons.pie_chart_rounded,
                 label: 'Budget',
@@ -97,13 +251,51 @@ class _MainShellState extends State<MainShell> {
                 onTap: () => setState(() => _tabIndex = 2),
               ),
               _NavButton(
-                icon: Icons.grid_view_rounded,
-                label: 'Lainnya',
+                icon: Icons.apps_rounded,
+                label: 'Menu',
                 active: _tabIndex == 3,
                 onTap: () => setState(() => _tabIndex = 3),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderIconBtn extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _HeaderIconBtn({
+    required this.icon,
+    required this.color,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = AppColors.isDark(context);
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          width: 38,
+          height: 38,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF1E293B).withValues(alpha: 0.7)
+                : AppColors.primaryLight,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, size: 19, color: color),
         ),
       ),
     );
@@ -125,7 +317,7 @@ class _NavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? AppColors.primary : AppColors.textMuted;
+    final color = active ? AppColors.primary : AppColors.mutedText(context);
     return Expanded(
       child: InkWell(
         onTap: onTap,
@@ -138,7 +330,7 @@ class _NavButton extends StatelessWidget {
               label,
               style: TextStyle(
                 fontSize: 11,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
                 color: color,
               ),
             ),

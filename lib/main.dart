@@ -9,6 +9,7 @@ import 'theme/app_theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('id_ID', null);
+  await ThemeController.instance.load();
   runApp(const AturDanaApp());
 }
 
@@ -17,11 +18,16 @@ class AturDanaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'AturDana',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      home: const _AppGate(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: ThemeController.instance,
+      builder: (_, mode, _) => MaterialApp(
+        title: 'AturDana',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: mode,
+        home: const _AppGate(),
+      ),
     );
   }
 }

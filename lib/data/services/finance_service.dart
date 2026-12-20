@@ -7,11 +7,27 @@ import 'package:uuid/uuid.dart';
 import '../db/database_helper.dart';
 import '../models/models.dart';
 
+class FinancialHealthScore {
+  final int score; // 0 - 100
+  final int level; // 1 - 5
+  final String label;
+  final String breakdown;
+
+  const FinancialHealthScore({
+    required this.score,
+    required this.level,
+    required this.label,
+    required this.breakdown,
+  });
+}
+
 class DashboardSummary {
-  final int totalAssets; // Semua dompet aktif (kecuali exclude_from_total)
+  final int totalAssets; // Semua dompet aktif (kecuali custodial/exclude)
   final int totalUsableOperational; // Saldo siap pakai dompet operasional
+  final int totalSavingBalance; // Tabungan dingin
+  final int totalBusinessBalance; // Dompet bisnis
   final int totalHeldBalance; // Total saldo ditahan
-  final int totalEntrustedExcluded; // Dana titipan yang dipisahkan
+  final int totalCustodialAndHeld; // Total dana kos/titipan + saldo ditahan
   final int totalDebtRemaining;
   final int totalReceivableRemaining;
   final int netWorth; // totalAssets + totalReceivable - totalDebt
@@ -22,12 +38,15 @@ class DashboardSummary {
   final int safeToSpendPerDay;
   final int daysLeftInMonth;
   final int emergencyFundTotal;
+  final FinancialHealthScore healthScore;
 
   const DashboardSummary({
     required this.totalAssets,
     required this.totalUsableOperational,
+    required this.totalSavingBalance,
+    required this.totalBusinessBalance,
     required this.totalHeldBalance,
-    required this.totalEntrustedExcluded,
+    required this.totalCustodialAndHeld,
     required this.totalDebtRemaining,
     required this.totalReceivableRemaining,
     required this.netWorth,
@@ -38,6 +57,7 @@ class DashboardSummary {
     required this.safeToSpendPerDay,
     required this.daysLeftInMonth,
     required this.emergencyFundTotal,
+    required this.healthScore,
   });
 }
 
@@ -57,7 +77,7 @@ class FinanceService {
     final db = await _db;
     final where = <String>['deleted_at IS NULL', 'is_active = 1'];
     final args = <Object?>[];
-    if (bookType != null && bookType != 'all') {
+    if (bookType != null && bookType != 'all' && bookType.isNotEmpty) {
       where.add('book_type = ?');
       args.add(bookType);
     }
@@ -65,7 +85,7 @@ class FinanceService {
       'accounts',
       where: where.join(' AND '),
       whereArgs: args,
-      orderBy: 'id ASC',
+      orderBy: 'balance DESC, id ASC',
     );
     return rows.map(AccountModel.fromMap).toList();
   }
@@ -124,6 +144,31 @@ class FinanceService {
     );
   }
 
+  /// Opname Cepat Berjejak: tidak menimpa saldo diam-diam,
+  /// melainkan mencatat transaksi penyesuaian selisih agar riwayat tetap transparan.
+  Future<void> opnameAccountBalance({
+    required AccountModel account,
+    required int actualPhysicalBalance,
+    String note = 'Opname saldo fisik',
+  }) async {
+    final diff = actualPhysicalBalance - account.balance;
+    if (diff == 0) return;
+    final type = diff > 0 ? 'income' : 'expense';
+    final cats = await getCategories(type: type);
+    final opnameCat = cats.where((c) => c.name.toLowerCase().contains('opname')).firstOrNull ??
+        cats.firstOrNull;
+
+    await addTransaction(
+      accountId: account.id!,
+      categoryId: opnameCat?.id,
+      type: type,
+      amount: diff.abs(),
+      bookType: account.bookType,
+      date: DateTime.now().toIso8601String().substring(0, 10),
+      description: '[Opname] $note',
+    );
+  }
+
   Future<void> deleteAccount(int id) async {
     final db = await _db;
     await db.update(
@@ -139,8 +184,6 @@ class FinanceService {
     );
   }
 
-  /// Recalculate saldo dompet secara deterministik dari initial_balance + transaksi aktif.
-  /// Mencegah balance drift dan menjaga integritas saldo 100%.
   Future<int> recalculateAccountBalance(Transaction txn, int accountId) async {
     final accRows = await txn.query(
       'accounts',
@@ -220,10 +263,20 @@ class FinanceService {
       'name': name.trim(),
       'type': type,
       'icon': type == 'income' ? 'payments' : 'label',
-      'color': type == 'income' ? '#059669' : '#0F766E',
+      'color': type == 'income' ? '#059669' : '#F97316',
       'updated_at': _nowUtc(),
       'is_dirty': 1,
     });
+  }
+
+  Future<void> deleteCategory(int id) async {
+    final db = await _db;
+    await db.update(
+      'categories',
+      {'deleted_at': _nowUtc(), 'updated_at': _nowUtc(), 'is_dirty': 1},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 
   // ======================== TRANSACTIONS (ACID) ========================
@@ -232,7 +285,7 @@ class FinanceService {
     required int accountId,
     int? toAccountId,
     int? categoryId,
-    required String type, // income, expense, transfer
+    required String type,
     required int amount,
     int adminFee = 0,
     String bookType = 'personal',
@@ -320,7 +373,7 @@ class FinanceService {
     final where = <String>['t.deleted_at IS NULL'];
     final args = <Object?>[];
 
-    if (bookType != null && bookType != 'all') {
+    if (bookType != null && bookType != 'all' && bookType.isNotEmpty) {
       where.add('t.book_type = ?');
       args.add(bookType);
     }
@@ -359,6 +412,95 @@ class FinanceService {
     ''', [...args, limit]);
 
     return rows.map(TransactionModel.fromMap).toList();
+  }
+
+  // ======================== JADWAL RUTIN (RECURRING) ========================
+
+  Future<List<RecurringItemModel>> getRecurringItems() async {
+    final db = await _db;
+    final rows = await db.rawQuery('''
+      SELECT r.*, a.name AS account_name, c.name AS category_name
+      FROM recurring_items r
+      LEFT JOIN accounts a ON a.id = r.account_id
+      LEFT JOIN categories c ON c.id = r.category_id
+      WHERE r.deleted_at IS NULL AND r.is_active = 1
+      ORDER BY r.day_of_month ASC
+    ''');
+    return rows.map(RecurringItemModel.fromMap).toList();
+  }
+
+  Future<List<RecurringItemModel>> getDueRecurringItems({DateTime? now}) async {
+    final ref = now ?? DateTime.now();
+    final all = await getRecurringItems();
+    return all.where((r) {
+      if (r.isExecutedThisMonth(ref)) return false;
+      return r.daysUntilDue(ref) <= 3; // H-3, Hari ini, atau Terlambat
+    }).toList();
+  }
+
+  Future<int> createRecurringItem({
+    required String title,
+    required String type,
+    required int amount,
+    required int accountId,
+    int? categoryId,
+    String bookType = 'personal',
+    required int dayOfMonth,
+  }) async {
+    final db = await _db;
+    return db.insert('recurring_items', {
+      'sync_uuid': _uuid.v4(),
+      'title': title.trim(),
+      'type': type,
+      'amount': amount,
+      'account_id': accountId,
+      'category_id': categoryId,
+      'book_type': bookType,
+      'day_of_month': dayOfMonth.clamp(1, 28),
+      'is_active': 1,
+      'updated_at': _nowUtc(),
+      'is_dirty': 1,
+    });
+  }
+
+  Future<void> executeRecurringItem(RecurringItemModel item) async {
+    final now = DateTime.now();
+    final ym = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    await addTransaction(
+      accountId: item.accountId,
+      categoryId: item.categoryId,
+      type: item.type,
+      amount: item.amount,
+      bookType: item.bookType,
+      date: now.toIso8601String().substring(0, 10),
+      description: '[Rutin] ${item.title}',
+    );
+    final db = await _db;
+    await db.update(
+      'recurring_items',
+      {
+        'last_executed_ym': ym,
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [item.id],
+    );
+  }
+
+  Future<void> deleteRecurringItem(int id) async {
+    final db = await _db;
+    await db.update(
+      'recurring_items',
+      {
+        'is_active': 0,
+        'deleted_at': _nowUtc(),
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 
   // ======================== BUDGET TRACKER ========================
@@ -470,13 +612,20 @@ class FinanceService {
     );
   }
 
-  // ======================== TARGETS & DANA DARURAT ========================
+  // ======================== TARGETS, PLANS & DANA DARURAT ========================
 
-  Future<List<TargetModel>> getTargets() async {
+  Future<List<TargetModel>> getTargets({String? kind}) async {
     final db = await _db;
+    final where = <String>['deleted_at IS NULL'];
+    final args = <Object?>[];
+    if (kind != null) {
+      where.add('kind = ?');
+      args.add(kind);
+    }
     final rows = await db.query(
       'targets',
-      where: 'deleted_at IS NULL',
+      where: where.join(' AND '),
+      whereArgs: args,
       orderBy: "CASE WHEN kind = 'emergency' THEN 0 ELSE 1 END, id DESC",
     );
     return rows.map(TargetModel.fromMap).toList();
@@ -507,7 +656,7 @@ class FinanceService {
   Future<void> updateTargetAmount({
     required int targetId,
     required int deltaAmount,
-    required String direction, // deposit or withdraw
+    required String direction,
     String notes = '',
   }) async {
     final db = await _db;
@@ -547,6 +696,27 @@ class FinanceService {
         'is_dirty': 1,
       });
     });
+  }
+
+  /// Realisasi Rencana Belanja: catat sebagai pengeluaran dari dompet & tandai rencana selesai.
+  Future<void> realizeShoppingPlan({
+    required TargetModel plan,
+    required int accountId,
+    required int actualAmount,
+    int? categoryId,
+  }) async {
+    await addTransaction(
+      accountId: accountId,
+      categoryId: categoryId,
+      type: 'expense',
+      amount: actualAmount,
+      bookType: 'personal',
+      date: DateTime.now().toIso8601String().substring(0, 10),
+      description: '[Realisasi Belanja] ${plan.name}',
+    );
+    if (plan.id != null) {
+      await deleteTarget(plan.id!);
+    }
   }
 
   Future<void> deleteTarget(int id) async {
@@ -632,28 +802,41 @@ class FinanceService {
     );
   }
 
-  // ======================== DASHBOARD SUMMARY ========================
+  // ======================== DASHBOARD SUMMARY + SKOR KESEHATAN ========================
 
   Future<DashboardSummary> getDashboardSummary({
     required String bookType,
     DateTime? referenceDate,
+    int monthlyLivingCost = 0,
   }) async {
     final now = referenceDate ?? DateTime.now();
     final accounts = await getAccounts(bookType: bookType);
 
     int totalAssets = 0;
     int totalUsableOperational = 0;
+    int totalSaving = 0;
+    int totalBusiness = 0;
     int totalHeld = 0;
-    int totalEntrustedExcluded = 0;
+    int totalCustodialAndHeld = 0;
 
     for (final a in accounts) {
       totalHeld += a.heldBalance;
-      if (a.excludeFromTotal) {
-        totalEntrustedExcluded += a.balance;
+      final isCustodial =
+          a.walletRole == 'entrusted' || a.bookType == 'custodial' || a.excludeFromTotal;
+
+      if (isCustodial) {
+        totalCustodialAndHeld += a.balance;
       } else {
         totalAssets += a.balance;
-        if (a.walletRole == 'operational' || a.walletRole == 'business') {
+        if (a.heldBalance > 0) {
+          totalCustodialAndHeld += a.heldBalance;
+        }
+        if (a.walletRole == 'operational') {
           totalUsableOperational += a.usableBalance;
+        } else if (a.walletRole == 'cold_saving') {
+          totalSaving += a.balance;
+        } else if (a.walletRole == 'business') {
+          totalBusiness += a.balance;
         }
       }
     }
@@ -692,11 +875,11 @@ class FinanceService {
         .fold<int>(0, (sum, t) => sum + t.currentAmount);
 
     final lastDayOfMonth = DateTime(now.year, now.month + 1, 0).day;
-    final daysLeft = (lastDayOfMonth - now.day + 1).clamp(1, 31);
+    final daysLeft = (now.year == DateTime.now().year &&
+            now.month == DateTime.now().month)
+        ? (lastDayOfMonth - DateTime.now().day + 1).clamp(1, 31)
+        : lastDayOfMonth;
 
-    // Rumus transparan Safe-to-Spend / Hari:
-    // Jika user sudah menetapkan budget bulan ini -> Sisa Budget / Sisa Hari (dibatasi saldo operasional siap pakai)
-    // Jika belum menetapkan budget -> Saldo Operasional Siap Pakai / Sisa Hari
     final int baseForSafe;
     if (totalBudgetLimit > 0) {
       final remainingBudget =
@@ -709,11 +892,59 @@ class FinanceService {
     }
     final safePerDay = (baseForSafe / daysLeft).floor();
 
+    // Skor Kesehatan Keuangan (0 - 100, Level 1 - 5) dengan rumus transparan
+    int cashflowPts = 0;
+    if (monthIncome > 0) {
+      final rate = (monthIncome - monthExpense) / monthIncome;
+      cashflowPts = rate >= 0.20
+          ? 30
+          : (rate >= 0.10 ? 22 : (rate >= 0 ? 14 : 4));
+    } else if (totalUsableOperational > 0) {
+      cashflowPts = 15;
+    }
+
+    int budgetPts = 15;
+    if (totalBudgetLimit > 0) {
+      final ratio = totalBudgetSpent / totalBudgetLimit;
+      budgetPts = ratio <= 0.85 ? 25 : (ratio <= 1.0 ? 18 : 6);
+    }
+
+    final estLiving = monthlyLivingCost > 0
+        ? monthlyLivingCost
+        : (monthExpense > 0 ? monthExpense : 1);
+    final efMonths = emergencyFundTotal / estLiving;
+    final efPts = efMonths >= 6
+        ? 25
+        : (efMonths >= 3 ? 18 : (efMonths >= 1 ? 10 : 4));
+
+    final debtRatio = totalAssets > 0
+        ? totalDebtRemaining / totalAssets
+        : (totalDebtRemaining > 0 ? 1.0 : 0.0);
+    final debtPts = debtRatio == 0
+        ? 20
+        : (debtRatio <= 0.3 ? 15 : (debtRatio <= 0.6 ? 9 : 3));
+
+    final score = (cashflowPts + budgetPts + efPts + debtPts).clamp(0, 100);
+    final level = score >= 85
+        ? 5
+        : (score >= 70 ? 4 : (score >= 55 ? 3 : (score >= 40 ? 2 : 1)));
+    final label = switch (level) {
+      5 => 'Level 5 · Sangat Sehat',
+      4 => 'Level 4 · Sehat & Stabil',
+      3 => 'Level 3 · Cukup Baik',
+      2 => 'Level 2 · Perlu Waspada',
+      _ => 'Level 1 · Kritis',
+    };
+    final breakdown =
+        'Arus Kas $cashflowPts/30 · Disiplin Budget $budgetPts/25 · Dana Darurat $efPts/25 · Beban Hutang $debtPts/20';
+
     return DashboardSummary(
       totalAssets: totalAssets,
       totalUsableOperational: totalUsableOperational,
+      totalSavingBalance: totalSaving,
+      totalBusinessBalance: totalBusiness,
       totalHeldBalance: totalHeld,
-      totalEntrustedExcluded: totalEntrustedExcluded,
+      totalCustodialAndHeld: totalCustodialAndHeld,
       totalDebtRemaining: totalDebtRemaining,
       totalReceivableRemaining: totalReceivableRemaining,
       netWorth: totalAssets + totalReceivableRemaining - totalDebtRemaining,
@@ -724,6 +955,12 @@ class FinanceService {
       safeToSpendPerDay: safePerDay,
       daysLeftInMonth: daysLeft,
       emergencyFundTotal: emergencyFundTotal,
+      healthScore: FinancialHealthScore(
+        score: score,
+        level: level,
+        label: label,
+        breakdown: breakdown,
+      ),
     );
   }
 
@@ -740,10 +977,11 @@ class FinanceService {
       'target_transactions',
       'debts',
       'receivables',
+      'recurring_items',
     ];
     final payload = <String, dynamic>{
       'app': 'AturDana Mobile',
-      'schema_version': 1,
+      'schema_version': 2,
       'exported_at': _nowUtc(),
       'checksum_total_balance': await getTotalSumBalance(),
       'tables': <String, dynamic>{},
@@ -780,6 +1018,7 @@ class FinanceService {
     await db.transaction((txn) async {
       await txn.execute('PRAGMA foreign_keys = OFF');
       final order = [
+        'recurring_items',
         'target_transactions',
         'transactions',
         'budget_pockets',

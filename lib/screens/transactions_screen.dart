@@ -98,28 +98,48 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     }
     final dates = grouped.keys.toList();
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Arus Kas')),
-      body: Column(
+    return Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-            child: TextField(
-              controller: _searchCtrl,
-              decoration: InputDecoration(
-                hintText: 'Cari catatan, kategori, atau dompet...',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: _searchCtrl.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          _load();
-                        },
-                      )
-                    : null,
-              ),
-              onChanged: (_) => _load(),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                RichText(
+                  text: TextSpan(
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.titleText(context),
+                    ),
+                    children: const [
+                      TextSpan(text: 'Arus '),
+                      TextSpan(
+                        text: 'Kas',
+                        style: TextStyle(color: AppColors.primary),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _searchCtrl,
+                  decoration: InputDecoration(
+                    hintText: 'Cari catatan, kategori, atau dompet...',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _searchCtrl.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              _load();
+                            },
+                          )
+                        : null,
+                  ),
+                  onChanged: (_) => _load(),
+                ),
+              ],
             ),
           ),
           SingleChildScrollView(
@@ -284,7 +304,6 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                       ),
           ),
         ],
-      ),
     );
   }
 }

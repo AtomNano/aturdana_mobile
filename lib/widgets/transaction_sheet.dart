@@ -8,11 +8,15 @@ import 'rupiah_input_field.dart';
 
 class TransactionSheet extends StatefulWidget {
   final String defaultBookType;
+  final String initialType;
+  final bool atmWithdrawPreset;
   final VoidCallback onSaved;
 
   const TransactionSheet({
     super.key,
     this.defaultBookType = 'personal',
+    this.initialType = 'expense',
+    this.atmWithdrawPreset = false,
     required this.onSaved,
   });
 
@@ -26,8 +30,8 @@ class _TransactionSheetState extends State<TransactionSheet> {
   final _adminFeeCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
 
-  String _type = 'expense'; // expense, income, transfer
-  String _bookType = 'personal';
+  late String _type;
+  late String _bookType;
   DateTime _selectedDate = DateTime.now();
 
   List<AccountModel> _accounts = [];
@@ -42,8 +46,11 @@ class _TransactionSheetState extends State<TransactionSheet> {
   @override
   void initState() {
     super.initState();
-    _bookType =
-        widget.defaultBookType == 'business' ? 'business' : 'personal';
+    _type = widget.atmWithdrawPreset ? 'transfer' : widget.initialType;
+    _bookType = widget.defaultBookType;
+    if (widget.atmWithdrawPreset) {
+      _descCtrl.text = 'Tarik Tunai ATM';
+    }
     _loadOptions();
   }
 
@@ -61,11 +68,25 @@ class _TransactionSheetState extends State<TransactionSheet> {
       type: _type == 'income' ? 'income' : 'expense',
     );
     if (!mounted) return;
+
+    int? fromId = accounts.isNotEmpty ? accounts.first.id : null;
+    int? toId = accounts.length > 1 ? accounts[1].id : null;
+
+    // Preset Tarik ATM: otomatis pilih Bank -> Tunai jika tersedia
+    if (widget.atmWithdrawPreset && accounts.length > 1) {
+      final bank = accounts.where((a) => a.type == 'bank').firstOrNull;
+      final cash = accounts.where((a) => a.type == 'cash').firstOrNull;
+      if (bank != null && cash != null && bank.id != cash.id) {
+        fromId = bank.id;
+        toId = cash.id;
+      }
+    }
+
     setState(() {
       _accounts = accounts;
       _categories = categories;
-      _accountId = accounts.isNotEmpty ? accounts.first.id : null;
-      _toAccountId = accounts.length > 1 ? accounts[1].id : null;
+      _accountId = fromId;
+      _toAccountId = toId;
       _categoryId = categories.isNotEmpty ? categories.first.id : null;
       _loading = false;
     });
@@ -174,9 +195,9 @@ class _TransactionSheetState extends State<TransactionSheet> {
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
       child: Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        decoration: BoxDecoration(
+          color: AppColors.cardBg(context),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         ),
         child: SafeArea(
           top: false,
@@ -198,22 +219,23 @@ class _TransactionSheetState extends State<TransactionSheet> {
                             width: 40,
                             height: 4,
                             decoration: BoxDecoration(
-                              color: AppColors.border,
+                              color: AppColors.cardBorder(context),
                               borderRadius: BorderRadius.circular(2),
                             ),
                           ),
                         ),
                         const SizedBox(height: 14),
-                        const Text(
-                          'Catat Transaksi Cepat',
+                        Text(
+                          widget.atmWithdrawPreset
+                              ? 'Tarik Tunai ATM'
+                              : 'Catat Transaksi',
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.textPrimary,
+                            color: AppColors.titleText(context),
                           ),
                         ),
                         const SizedBox(height: 14),
-                        // Segmented Type Switcher
                         Row(
                           children: [
                             _TypeChip(
@@ -233,7 +255,7 @@ class _TransactionSheetState extends State<TransactionSheet> {
                             _TypeChip(
                               label: 'Transfer',
                               selected: _type == 'transfer',
-                              color: AppColors.transfer,
+                              color: AppColors.primary,
                               onTap: () => _onTypeChanged('transfer'),
                             ),
                           ],
@@ -250,12 +272,34 @@ class _TransactionSheetState extends State<TransactionSheet> {
                           const SizedBox(height: 12),
                           RupiahInputField(
                             controller: _adminFeeCtrl,
-                            label: 'Biaya Admin Transfer / Tarik Tunai (Opsional)',
+                            label: 'Biaya Admin Transfer / ATM (Opsional)',
                             hintText: '0',
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            children: [
+                              for (final preset in [0, 2500, 4000, 6500])
+                                ActionChip(
+                                  label: Text(
+                                    preset == 0
+                                        ? 'Gratis'
+                                        : RupiahFormatter.format(preset),
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  onPressed: () {
+                                    _adminFeeCtrl.text = preset == 0
+                                        ? ''
+                                        : RupiahFormatter.format(
+                                            preset,
+                                            withPrefix: false,
+                                          );
+                                  },
+                                ),
+                            ],
                           ),
                         ],
                         const SizedBox(height: 14),
-                        // Dompet Asal
                         DropdownButtonFormField<int>(
                           initialValue: _accountId,
                           decoration: InputDecoration(
@@ -322,7 +366,6 @@ class _TransactionSheetState extends State<TransactionSheet> {
                           ],
                         ],
                         const SizedBox(height: 12),
-                        // Tanggal & Buku Kas (Eksplisit oleh Pengguna)
                         Row(
                           children: [
                             Expanded(
@@ -349,11 +392,15 @@ class _TransactionSheetState extends State<TransactionSheet> {
                                 items: const [
                                   DropdownMenuItem(
                                     value: 'personal',
-                                    child: Text('Pribadi'),
+                                    child: Text('👤 Pribadi'),
                                   ),
                                   DropdownMenuItem(
                                     value: 'business',
-                                    child: Text('Bisnis'),
+                                    child: Text('💼 Bisnis'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'custodial',
+                                    child: Text('🏠 Kos/Titipan'),
                                   ),
                                 ],
                                 onChanged: (v) {
@@ -421,10 +468,10 @@ class _TypeChip extends StatelessWidget {
           height: 44,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? color : AppColors.surface,
+            color: selected ? color : AppColors.pageBg(context),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: selected ? color : AppColors.border,
+              color: selected ? color : AppColors.cardBorder(context),
             ),
           ),
           child: Text(
@@ -432,7 +479,7 @@ class _TypeChip extends StatelessWidget {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: selected ? Colors.white : AppColors.textSecondary,
+              color: selected ? Colors.white : AppColors.bodyText(context),
             ),
           ),
         ),
@@ -449,8 +496,8 @@ class _BudgetHintBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isOver = budget.remainingAmount < 0;
-    final color = isOver ? AppColors.expense : AppColors.primaryDark;
-    final bg = isOver ? AppColors.expenseBg : AppColors.primaryLight;
+    final color = isOver ? AppColors.expense : AppColors.primaryDeeper;
+    final bg = isOver ? AppColors.expenseBg : AppColors.orangeSoft;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

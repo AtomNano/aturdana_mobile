@@ -6,7 +6,12 @@ import '../data/services/finance_service.dart';
 import '../data/services/local_auth_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
+import 'business_book_screen.dart';
+import 'categories_screen.dart';
 import 'debts_screen.dart';
+import 'emergency_fund_screen.dart';
+import 'plans_screen.dart';
+import 'recurring_screen.dart';
 import 'reports_screen.dart';
 import 'targets_screen.dart';
 import 'wallets_screen.dart';
@@ -39,6 +44,11 @@ class _MoreScreenState extends State<MoreScreen> {
         _pinEnabled = pin;
       });
     }
+  }
+
+  Future<void> _push(Widget page) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    widget.onDataChanged();
   }
 
   Future<void> _exportBackup() async {
@@ -136,141 +146,189 @@ class _MoreScreenState extends State<MoreScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Menu Lainnya')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-        children: [
-          Card(
-            child: ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: AppColors.primaryLight,
-                child: Icon(Icons.person, color: AppColors.primaryDark),
+    final isDark = AppColors.isDark(context);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
+      children: [
+        Card(
+          child: ListTile(
+            leading: Container(
+              width: 42,
+              height: 42,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [AppColors.primary, AppColors.primaryDark],
+                ),
+                borderRadius: BorderRadius.circular(12),
               ),
-              title: Text(
-                _userName,
-                style: const TextStyle(fontWeight: FontWeight.w800),
+              child: Text(
+                _userName.isNotEmpty ? _userName[0].toUpperCase() : 'A',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 17,
+                ),
               ),
-              subtitle: const Text('Akun Lokal HP · Mode Offline-First'),
             ),
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            'Modul Keuangan',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textSecondary,
+            title: Text(
+              _userName,
+              style: const TextStyle(fontWeight: FontWeight.w800),
             ),
+            subtitle: const Text('Akun Lokal HP · 100% Offline-First'),
           ),
-          const SizedBox(height: 8),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.account_balance_wallet_outlined,
-                      color: AppColors.primary),
-                  title: const Text('Dompet & Rekening'),
-                  subtitle: const Text('Peran dompet, saldo ditahan & dana titipan'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const WalletsScreen()),
-                    );
-                    widget.onDataChanged();
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.savings_outlined,
-                      color: AppColors.income),
-                  title: const Text('Tabungan, Goal & Dana Darurat'),
-                  subtitle: const Text('Pantau target tabungan dan pos darurat'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const TargetsScreen()),
-                    );
-                    widget.onDataChanged();
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.handshake_outlined,
-                      color: AppColors.warning),
-                  title: const Text('Hutang & Piutang'),
-                  subtitle: const Text('Catat cicilan dan tagihan piutang'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const DebtsScreen()),
-                    );
-                    widget.onDataChanged();
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.bar_chart_rounded,
-                      color: AppColors.transfer),
-                  title: const Text('Laporan Ringkas Bulanan'),
-                  subtitle: const Text('Surplus/defisit, saving rate & buku bisnis'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const ReportsScreen()),
-                    );
-                  },
-                ),
-              ],
-            ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'SEMUA MODUL ATURDANA',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.2,
+            color: AppColors.mutedText(context),
           ),
-          const SizedBox(height: 16),
-          const Text(
-            'Keamanan & Backup Data Lokal',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textSecondary,
-            ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.account_balance_wallet_outlined,
+                    color: AppColors.primary),
+                title: const Text('Dompet & Rekening'),
+                subtitle: const Text('Peran dompet, saldo ditahan & dana kos/titipan'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const WalletsScreen()),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.event_repeat_rounded,
+                    color: AppColors.warning),
+                title: const Text('Jadwal Rutin'),
+                subtitle: const Text('Pengingat tagihan bulanan H-3 & catat 1-klik'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const RecurringScreen()),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.business_center_outlined,
+                    color: AppColors.business),
+                title: const Text('Buku Bisnis / Side Hustle'),
+                subtitle: const Text('Omset, biaya operasional, laba bersih & margin'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const BusinessBookScreen()),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.savings_outlined,
+                    color: AppColors.income),
+                title: const Text('Tabungan (Goal)'),
+                subtitle: const Text('Target tabungan & riwayat setoran'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const TargetsScreen()),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.shopping_bag_outlined,
+                    color: AppColors.primary),
+                title: const Text('Rencana Belanja'),
+                subtitle: const Text('Wishlist bertahap & realisasi beli otomatis'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const PlansScreen()),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.shield_outlined,
+                    color: AppColors.income),
+                title: const Text('Pos Dana Darurat'),
+                subtitle: const Text('Barometer ketahanan bulan & Sweep sisa uang'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const EmergencyFundScreen()),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.handshake_outlined,
+                    color: AppColors.warning),
+                title: const Text('Hutang & Piutang'),
+                subtitle: const Text('Catat cicilan hutang dan tagihan piutang'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const DebtsScreen()),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.bar_chart_rounded,
+                    color: AppColors.transfer),
+                title: const Text('Laporan Keuangan'),
+                subtitle: const Text('Surplus/defisit, saving rate & neraca kekayaan'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const ReportsScreen()),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.label_outline_rounded,
+                    color: AppColors.primary),
+                title: const Text('Kategori Transaksi'),
+                subtitle: const Text('Kelola kategori spesifik pengeluaran & pemasukan'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const CategoriesScreen()),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          Card(
-            child: Column(
-              children: [
-                SwitchListTile.adaptive(
-                  secondary: const Icon(Icons.lock_outline),
-                  title: const Text('Kunci PIN 6 Digit'),
-                  subtitle: const Text('Minta PIN setiap kali aplikasi dibuka'),
-                  value: _pinEnabled,
-                  onChanged: _togglePin,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.backup_outlined,
-                      color: AppColors.primary),
-                  title: const Text('Ekspor Backup JSON'),
-                  subtitle: const Text('Simpan / bagikan ke Google Drive atau laptop'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _exportBackup,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.restore_outlined,
-                      color: AppColors.transfer),
-                  title: const Text('Impor / Restore Backup JSON'),
-                  subtitle: const Text('Pulihkan seluruh data dari file backup'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _importBackup,
-                ),
-              ],
-            ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'TAMPILAN, KEAMANAN & BACKUP',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.2,
+            color: AppColors.mutedText(context),
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Column(
+            children: [
+              SwitchListTile.adaptive(
+                secondary: Icon(
+                  isDark ? Icons.wb_sunny_rounded : Icons.dark_mode_rounded,
+                  color: AppColors.primary,
+                ),
+                title: const Text('Mode Gelap (Dark Mode)'),
+                subtitle: const Text('Tampilan gelap nyaman di mata seperti website'),
+                value: isDark,
+                onChanged: (_) => ThemeController.instance.toggle(),
+              ),
+              const Divider(height: 1),
+              SwitchListTile.adaptive(
+                secondary: const Icon(Icons.lock_outline),
+                title: const Text('Kunci PIN 6 Digit'),
+                subtitle: const Text('Minta PIN setiap kali aplikasi dibuka'),
+                value: _pinEnabled,
+                onChanged: _togglePin,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.backup_outlined,
+                    color: AppColors.primary),
+                title: const Text('Ekspor Backup JSON'),
+                subtitle: const Text('Simpan / bagikan ke Google Drive atau laptop'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _exportBackup,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.restore_outlined,
+                    color: AppColors.transfer),
+                title: const Text('Impor / Restore Backup JSON'),
+                subtitle: const Text('Pulihkan seluruh data dari file backup'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _importBackup,
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

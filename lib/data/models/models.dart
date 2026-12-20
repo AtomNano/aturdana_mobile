@@ -4,11 +4,11 @@ class AccountModel {
   final String name;
   final String type; // cash, bank, ewallet, investment
   final String walletRole; // operational, cold_saving, business, entrusted
-  final String bookType; // personal, business
+  final String bookType; // personal, business, custodial
   final int initialBalance;
   final int balance;
-  final int heldBalance; // Saldo ditahan di dalam 1 rekening (mis. dana titipan)
-  final bool excludeFromTotal; // Pisahkan dari aset siap pakai (mis. dana titipan)
+  final int heldBalance;
+  final bool excludeFromTotal;
   final bool isActive;
   final String updatedAt;
   final String? deletedAt;
@@ -41,9 +41,22 @@ class AccountModel {
       case 'business':
         return 'Buku Bisnis';
       case 'entrusted':
-        return 'Dana Titipan';
+        return 'Kos / Titipan';
       default:
-        return 'Operasional';
+        return 'Siap Pakai';
+    }
+  }
+
+  String get typeShortLabel {
+    switch (type) {
+      case 'bank':
+        return 'Bank';
+      case 'ewallet':
+        return 'E-Wallet';
+      case 'investment':
+        return 'Investasi';
+      default:
+        return 'Tunai';
     }
   }
 
@@ -64,22 +77,6 @@ class AccountModel {
       deletedAt: map['deleted_at'] as String?,
     );
   }
-
-  Map<String, dynamic> toMap() => {
-        if (id != null) 'id': id,
-        'sync_uuid': syncUuid,
-        'name': name,
-        'type': type,
-        'wallet_role': walletRole,
-        'book_type': bookType,
-        'initial_balance': initialBalance,
-        'balance': balance,
-        'held_balance': heldBalance,
-        'exclude_from_total': excludeFromTotal ? 1 : 0,
-        'is_active': isActive ? 1 : 0,
-        'updated_at': updatedAt,
-        'deleted_at': deletedAt,
-      };
 }
 
 class CategoryModel {
@@ -98,7 +95,7 @@ class CategoryModel {
     required this.name,
     required this.type,
     this.icon = 'category',
-    this.color = '#0F766E',
+    this.color = '#F97316',
     required this.updatedAt,
     this.deletedAt,
   });
@@ -110,22 +107,11 @@ class CategoryModel {
       name: map['name'] as String,
       type: map['type'] as String,
       icon: (map['icon'] as String?) ?? 'category',
-      color: (map['color'] as String?) ?? '#0F766E',
+      color: (map['color'] as String?) ?? '#F97316',
       updatedAt: map['updated_at'] as String,
       deletedAt: map['deleted_at'] as String?,
     );
   }
-
-  Map<String, dynamic> toMap() => {
-        if (id != null) 'id': id,
-        'sync_uuid': syncUuid,
-        'name': name,
-        'type': type,
-        'icon': icon,
-        'color': color,
-        'updated_at': updatedAt,
-        'deleted_at': deletedAt,
-      };
 }
 
 class TransactionModel {
@@ -137,14 +123,13 @@ class TransactionModel {
   final String type; // income, expense, transfer
   final int amount;
   final int adminFee;
-  final String bookType; // personal, business (selalu eksplisit)
+  final String bookType; // personal, business, custodial
   final String date; // YYYY-MM-DD
   final String description;
   final String? receiptPath;
   final String updatedAt;
   final String? deletedAt;
 
-  // Joined display fields (opsional)
   final String? accountName;
   final String? toAccountName;
   final String? categoryName;
@@ -190,23 +175,6 @@ class TransactionModel {
       categoryName: map['category_name'] as String?,
     );
   }
-
-  Map<String, dynamic> toMap() => {
-        if (id != null) 'id': id,
-        'sync_uuid': syncUuid,
-        'account_id': accountId,
-        'to_account_id': toAccountId,
-        'category_id': categoryId,
-        'type': type,
-        'amount': amount,
-        'admin_fee': adminFee,
-        'book_type': bookType,
-        'date': date,
-        'description': description,
-        'receipt_path': receiptPath,
-        'updated_at': updatedAt,
-        'deleted_at': deletedAt,
-      };
 }
 
 class BudgetPocketModel {
@@ -219,8 +187,6 @@ class BudgetPocketModel {
   final bool isLocked;
   final String updatedAt;
   final String? deletedAt;
-
-  // Joined / computed
   final String? categoryName;
   final int spentAmount;
 
@@ -257,18 +223,6 @@ class BudgetPocketModel {
       spentAmount: spent,
     );
   }
-
-  Map<String, dynamic> toMap() => {
-        if (id != null) 'id': id,
-        'sync_uuid': syncUuid,
-        'category_id': categoryId,
-        'month': month,
-        'year': year,
-        'limit_amount': limitAmount,
-        'is_locked': isLocked ? 1 : 0,
-        'updated_at': updatedAt,
-        'deleted_at': deletedAt,
-      };
 }
 
 class TargetModel {
@@ -313,25 +267,12 @@ class TargetModel {
       deletedAt: map['deleted_at'] as String?,
     );
   }
-
-  Map<String, dynamic> toMap() => {
-        if (id != null) 'id': id,
-        'sync_uuid': syncUuid,
-        'name': name,
-        'kind': kind,
-        'target_amount': targetAmount,
-        'current_amount': currentAmount,
-        'deadline': deadline,
-        'notes': notes,
-        'updated_at': updatedAt,
-        'deleted_at': deletedAt,
-      };
 }
 
 class DebtReceivableModel {
   final int? id;
   final String syncUuid;
-  final String kind; // debt (hutang), receivable (piutang)
+  final String kind; // debt, receivable
   final String personName;
   final int totalAmount;
   final int paidAmount;
@@ -375,17 +316,72 @@ class DebtReceivableModel {
       deletedAt: map['deleted_at'] as String?,
     );
   }
+}
 
-  Map<String, dynamic> toMap() => {
-        if (id != null) 'id': id,
-        'sync_uuid': syncUuid,
-        'person_name': personName,
-        'total_amount': totalAmount,
-        'paid_amount': paidAmount,
-        'due_date': dueDate,
-        'notes': notes,
-        'status': status,
-        'updated_at': updatedAt,
-        'deleted_at': deletedAt,
-      };
+class RecurringItemModel {
+  final int? id;
+  final String syncUuid;
+  final String title;
+  final String type; // expense, income
+  final int amount;
+  final int accountId;
+  final int? categoryId;
+  final String bookType;
+  final int dayOfMonth; // 1..28
+  final String? lastExecutedYm; // YYYY-MM
+  final bool isActive;
+  final String updatedAt;
+  final String? deletedAt;
+
+  final String? accountName;
+  final String? categoryName;
+
+  const RecurringItemModel({
+    this.id,
+    required this.syncUuid,
+    required this.title,
+    this.type = 'expense',
+    required this.amount,
+    required this.accountId,
+    this.categoryId,
+    this.bookType = 'personal',
+    required this.dayOfMonth,
+    this.lastExecutedYm,
+    this.isActive = true,
+    required this.updatedAt,
+    this.deletedAt,
+    this.accountName,
+    this.categoryName,
+  });
+
+  int daysUntilDue(DateTime now) {
+    final lastDay = DateTime(now.year, now.month + 1, 0).day;
+    final targetDay = dayOfMonth.clamp(1, lastDay);
+    return targetDay - now.day;
+  }
+
+  bool isExecutedThisMonth(DateTime now) {
+    final ym = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    return lastExecutedYm == ym;
+  }
+
+  factory RecurringItemModel.fromMap(Map<String, dynamic> map) {
+    return RecurringItemModel(
+      id: map['id'] as int?,
+      syncUuid: map['sync_uuid'] as String,
+      title: map['title'] as String,
+      type: (map['type'] as String?) ?? 'expense',
+      amount: (map['amount'] as num).round(),
+      accountId: map['account_id'] as int,
+      categoryId: map['category_id'] as int?,
+      bookType: (map['book_type'] as String?) ?? 'personal',
+      dayOfMonth: (map['day_of_month'] as num?)?.round() ?? 1,
+      lastExecutedYm: map['last_executed_ym'] as String?,
+      isActive: ((map['is_active'] as int?) ?? 1) == 1,
+      updatedAt: map['updated_at'] as String,
+      deletedAt: map['deleted_at'] as String?,
+      accountName: map['account_name'] as String?,
+      categoryName: map['category_name'] as String?,
+    );
+  }
 }
