@@ -21,6 +21,36 @@ class FinancialHealthScore {
   });
 }
 
+class MonthlyTrendPoint {
+  final int year;
+  final int month;
+  final String label;
+  final int income;
+  final int expense;
+
+  const MonthlyTrendPoint({
+    required this.year,
+    required this.month,
+    required this.label,
+    required this.income,
+    required this.expense,
+  });
+
+  int get net => income - expense;
+}
+
+class CategoryBreakdownItem {
+  final String categoryName;
+  final int totalAmount;
+  final double percentage;
+
+  const CategoryBreakdownItem({
+    required this.categoryName,
+    required this.totalAmount,
+    required this.percentage,
+  });
+}
+
 class DashboardSummary {
   final int totalAssets; // Semua dompet aktif (kecuali custodial/exclude)
   final int totalUsableOperational; // Saldo siap pakai dompet operasional
@@ -962,6 +992,132 @@ class FinanceService {
         breakdown: breakdown,
       ),
     );
+  }
+
+  // ======================== ANALITIK GRAFIK & EKSPOR CSV ========================
+
+  Future<List<MonthlyTrendPoint>> getMonthlyTrend({
+    required String bookType,
+    int months = 6,
+    DateTime? referenceDate,
+  }) async {
+    final db = await _db;
+    final ref = referenceDate ?? DateTime.now();
+    const shortMonths = [
+      '', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+    ];
+
+    final points = <MonthlyTrendPoint>[];
+    for (int i = months - 1; i >= 0; i--) {
+      final d = DateTime(ref.year, ref.month - i, 1);
+      final prefix = '${d.year}-${d.month.toString().padLeft(2, '0')}';
+      final where = <String>['deleted_at IS NULL', 'date LIKE ?'];
+      final args = <Object?>['$prefix%'];
+      if (bookType != 'all' && bookType.isNotEmpty) {
+        where.add('book_type = ?');
+        args.add(bookType);
+      }
+
+      final rows = await db.rawQuery('''
+        SELECT
+          COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS inc,
+          COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS exp
+        FROM transactions
+        WHERE ${where.join(' AND ')}
+      ''', args);
+
+      final r = rows.first;
+      points.add(MonthlyTrendPoint(
+        year: d.year,
+        month: d.month,
+        label: shortMonths[d.month],
+        income: (r['inc'] as num).round(),
+        expense: (r['exp'] as num).round(),
+      ));
+    }
+    return points;
+  }
+
+  Future<List<CategoryBreakdownItem>> getExpenseByCategory({
+    required String bookType,
+    required int month,
+    required int year,
+  }) async {
+    final db = await _db;
+    final prefix = '$year-${month.toString().padLeft(2, '0')}';
+    final where = <String>[
+      't.deleted_at IS NULL',
+      "t.type = 'expense'",
+      't.date LIKE ?',
+    ];
+    final args = <Object?>['$prefix%'];
+    if (bookType != 'all' && bookType.isNotEmpty) {
+      where.add('t.book_type = ?');
+      args.add(bookType);
+    }
+
+    final rows = await db.rawQuery('''
+      SELECT COALESCE(c.name, 'Lainnya') AS category_name,
+             COALESCE(SUM(t.amount), 0) AS total
+      FROM transactions t
+      LEFT JOIN categories c ON c.id = t.category_id
+      WHERE ${where.join(' AND ')}
+      GROUP BY COALESCE(c.name, 'Lainnya')
+      ORDER BY total DESC
+    ''', args);
+
+    final grandTotal = rows.fold<int>(
+      0,
+      (s, r) => s + (r['total'] as num).round(),
+    );
+    if (grandTotal <= 0) return [];
+
+    return rows.map((r) {
+      final total = (r['total'] as num).round();
+      return CategoryBreakdownItem(
+        categoryName: r['category_name'] as String,
+        totalAmount: total,
+        percentage: (total / grandTotal) * 100,
+      );
+    }).toList();
+  }
+
+  Future<File> exportMonthlyCsvReport({
+    required String bookType,
+    required int month,
+    required int year,
+  }) async {
+    final txs = await getTransactions(
+      bookType: bookType,
+      month: month,
+      year: year,
+      limit: 5000,
+    );
+    final buf = StringBuffer();
+    buf.writeln('Tanggal,Jenis,Buku,Kategori,Dompet,Dompet Tujuan,Nominal,Admin,Catatan');
+    for (final t in txs) {
+      final desc = t.description.replaceAll('"', '""');
+      final cat = (t.categoryName ?? '-').replaceAll('"', '""');
+      final acc = (t.accountName ?? '-').replaceAll('"', '""');
+      final toAcc = (t.toAccountName ?? '-').replaceAll('"', '""');
+      buf.writeln(
+        '${t.date},${t.type},${t.bookType},"$cat","$acc","$toAcc",${t.amount},${t.adminFee},"$desc"',
+      );
+    }
+
+    final dir = await getApplicationDocumentsDirectory();
+    final reportDir = Directory(p.join(dir.path, 'AturDana_Reports'));
+    if (!await reportDir.exists()) {
+      await reportDir.create(recursive: true);
+    }
+    final file = File(
+      p.join(
+        reportDir.path,
+        'laporan_aturdana_${year}_${month.toString().padLeft(2, '0')}_$bookType.csv',
+      ),
+    );
+    return file.writeAsString(buf.toString());
   }
 
   // ======================== BACKUP & RESTORE JSON LOKAL ========================

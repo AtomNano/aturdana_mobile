@@ -5,6 +5,7 @@ import '../data/services/finance_service.dart';
 import '../data/services/local_auth_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
+import '../widgets/finance_charts.dart';
 import '../widgets/formula_info_card.dart';
 import '../widgets/rupiah_input_field.dart';
 
@@ -50,6 +51,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<AccountModel> _accounts = [];
   List<TransactionModel> _recentTxs = [];
   List<RecurringItemModel> _dueRecurring = [];
+  List<MonthlyTrendPoint> _trendPoints = [];
+  List<CategoryBreakdownItem> _categoryBreakdown = [];
   bool _loading = true;
 
   @override
@@ -86,6 +89,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       limit: 6,
     );
     final dueRec = await FinanceService.instance.getDueRecurringItems();
+    final trend = await FinanceService.instance.getMonthlyTrend(
+      bookType: widget.bookType,
+      months: 6,
+      referenceDate: refDate,
+    );
+    final catBreak = await FinanceService.instance.getExpenseByCategory(
+      bookType: widget.bookType,
+      month: _filterMonth,
+      year: _filterYear,
+    );
 
     if (!mounted) return;
     setState(() {
@@ -94,6 +107,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _accounts = accounts;
       _recentTxs = txs;
       _dueRecurring = dueRec;
+      _trendPoints = trend;
+      _categoryBreakdown = catBreak;
       _loading = false;
     });
   }
@@ -1053,6 +1068,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ? AppColors.primary
                     : AppColors.expense),
             icon: Icons.health_and_safety_outlined,
+          ),
+          const SizedBox(height: 14),
+
+          // GRAFIK 1: TREN ARUS KAS 6 BULAN (PERSIS WEBSITE)
+          MonthlyTrendBarChart(
+            title: 'Tren Arus Kas 6 Bulan',
+            subtitle: 'Perbandingan pemasukan & pengeluaran bulanan (ketuk batang untuk detail)',
+            points: _trendPoints,
+          ),
+          const SizedBox(height: 14),
+
+          // GRAFIK 2: PROPORSI PENGELUARAN PER KATEGORI BULAN INI (PERSIS WEBSITE)
+          ExpenseDonutChart(
+            title: 'Pengeluaran per Kategori',
+            subtitle:
+                'Proporsi pengeluaran ${DateFormat('MMMM yyyy', 'id_ID').format(DateTime(_filterYear, _filterMonth, 1))}',
+            items: _categoryBreakdown,
           ),
           const SizedBox(height: 12),
 

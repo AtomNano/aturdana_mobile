@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:share_plus/share_plus.dart';
+import '../data/models/models.dart';
 import '../data/services/finance_service.dart';
+import '../data/services/local_auth_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
+import '../widgets/finance_charts.dart';
 import '../widgets/formula_info_card.dart';
 
 class ReportsScreen extends StatefulWidget {
@@ -13,8 +17,18 @@ class ReportsScreen extends StatefulWidget {
 }
 
 class _ReportsScreenState extends State<ReportsScreen> {
-  DashboardSummary? _allSummary;
-  DashboardSummary? _businessSummary;
+  int _month = DateTime.now().month;
+  int _year = DateTime.now().year;
+  String _bookType = 'all'; // all | personal | business | custodial
+
+  DashboardSummary? _summary;
+  DashboardSummary? _bizSummary;
+  List<MonthlyTrendPoint> _trend = [];
+  List<CategoryBreakdownItem> _catBreakdown = [];
+  List<AccountModel> _accounts = [];
+  List<TargetModel> _targets = [];
+  List<DebtReceivableModel> _debts = [];
+  List<DebtReceivableModel> _receivables = [];
   bool _loading = true;
 
   @override
@@ -24,75 +38,468 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   Future<void> _load() async {
-    final all = await FinanceService.instance.getDashboardSummary(bookType: 'all');
-    final biz =
-        await FinanceService.instance.getDashboardSummary(bookType: 'business');
-    if (mounted) {
-      setState(() {
-        _allSummary = all;
-        _businessSummary = biz;
-        _loading = false;
-      });
+    setState(() => _loading = true);
+    final ref = DateTime(_year, _month, 1);
+    final living = await LocalAuthService.getMonthlyLivingCost();
+
+    final summary = await FinanceService.instance.getDashboardSummary(
+      bookType: _bookType,
+      referenceDate: ref,
+      monthlyLivingCost: living,
+    );
+    final bizSummary = await FinanceService.instance.getDashboardSummary(
+      bookType: 'business',
+      referenceDate: ref,
+      monthlyLivingCost: living,
+    );
+    final trend = await FinanceService.instance.getMonthlyTrend(
+      bookType: _bookType,
+      months: 6,
+      referenceDate: ref,
+    );
+    final catBreak = await FinanceService.instance.getExpenseByCategory(
+      bookType: _bookType,
+      month: _month,
+      year: _year,
+    );
+    final accounts =
+        await FinanceService.instance.getAccounts(bookType: _bookType);
+    final targets = await FinanceService.instance.getTargets();
+    final debts = await FinanceService.instance.getDebtsOrReceivables('debt');
+    final receivables =
+        await FinanceService.instance.getDebtsOrReceivables('receivable');
+
+    if (!mounted) return;
+    setState(() {
+      _summary = summary;
+      _bizSummary = bizSummary;
+      _trend = trend;
+      _catBreakdown = catBreak;
+      _accounts = accounts;
+      _targets = targets;
+      _debts = debts;
+      _receivables = receivables;
+      _loading = false;
+    });
+  }
+
+  Future<void> _exportCsv() async {
+    try {
+      final file = await FinanceService.instance.exportMonthlyCsvReport(
+        bookType: _bookType,
+        month: _month,
+        year: _year,
+      );
+      if (!mounted) return;
+      await Share.shareXFiles(
+        [XFile(file.path)],
+        text: 'Laporan Keuangan AturDana $_month/$_year',
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal ekspor CSV: $e')),
+        );
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final monthName = DateFormat('MMMM yyyy', 'id_ID').format(DateTime.now());
+    final periodLabel =
+        DateFormat('MMMM yyyy', 'id_ID').format(DateTime(_year, _month, 1));
 
     return Scaffold(
-      appBar: AppBar(title: Text('Laporan · $monthName')),
-      body: _loading || _allSummary == null || _businessSummary == null
+      appBar: AppBar(
+        title: const Text('Laporan Keuangan'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.file_download_outlined,
+                color: AppColors.primary),
+            tooltip: 'Ekspor CSV / Excel',
+            onPressed: _exportCsv,
+          ),
+        ],
+      ),
+      body: _loading || _summary == null || _bizSummary == null
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                FormulaInfoCard(
-                  title: 'Surplus / Defisit Bulan Ini (Semua Buku)',
-                  valueText: RupiahFormatter.format(
-                    _allSummary!.monthIncome - _allSummary!.monthExpense,
+          : RefreshIndicator(
+              color: AppColors.primary,
+              onRefresh: _load,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+                children: [
+                  // Filter Buku Kas
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final b in [
+                          ('all', 'Semua Buku'),
+                          ('personal', '👤 Pribadi'),
+                          ('business', '💼 Bisnis'),
+                          ('custodial', '🏠 Kos/Titipan'),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(b.$2),
+                              selected: _bookType == b.$1,
+                              onSelected: (_) {
+                                setState(() => _bookType = b.$1);
+                                _load();
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                  formulaText:
-                      'Rumus: Pemasukan (${RupiahFormatter.format(_allSummary!.monthIncome)}) - Pengeluaran (${RupiahFormatter.format(_allSummary!.monthExpense)}).',
-                  accentColor:
-                      (_allSummary!.monthIncome - _allSummary!.monthExpense) >= 0
-                          ? AppColors.income
-                          : AppColors.expense,
-                  icon: Icons.analytics_outlined,
-                ),
-                const SizedBox(height: 12),
-                FormulaInfoCard(
-                  title: 'Rasio Tabungan (Saving Rate)',
-                  valueText: _allSummary!.monthIncome > 0
-                      ? '${(((_allSummary!.monthIncome - _allSummary!.monthExpense) / _allSummary!.monthIncome) * 100).toStringAsFixed(1)}%'
-                      : '0%',
-                  formulaText:
-                      'Rumus: ((Pemasukan - Pengeluaran) ÷ Pemasukan) × 100%. Target sehat minimal ≥ 20%.',
-                  accentColor: AppColors.primary,
-                  icon: Icons.savings_outlined,
-                ),
-                const SizedBox(height: 12),
-                FormulaInfoCard(
-                  title: 'Laba Bersih Buku Bisnis Bulan Ini',
-                  valueText: RupiahFormatter.format(
-                    _businessSummary!.monthIncome - _businessSummary!.monthExpense,
+                  const SizedBox(height: 10),
+
+                  // Filter Bulan & Tahun
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: DropdownButtonFormField<int>(
+                          initialValue: _month,
+                          isDense: true,
+                          items: List.generate(12, (i) {
+                            final m = i + 1;
+                            final lbl = DateFormat('MMMM', 'id_ID')
+                                .format(DateTime(2026, m, 1));
+                            return DropdownMenuItem(value: m, child: Text(lbl));
+                          }),
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _month = v);
+                              _load();
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 2,
+                        child: DropdownButtonFormField<int>(
+                          initialValue: _year,
+                          isDense: true,
+                          items: [
+                            for (int y = DateTime.now().year - 2;
+                                y <= DateTime.now().year + 1;
+                                y++)
+                              DropdownMenuItem(value: y, child: Text('$y')),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _year = v);
+                              _load();
+                            }
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                  formulaText:
-                      'Hanya menghitung transaksi yang ditandai manual ke Buku Bisnis: Omset (${RupiahFormatter.format(_businessSummary!.monthIncome)}) - Biaya (${RupiahFormatter.format(_businessSummary!.monthExpense)}).',
-                  accentColor: AppColors.business,
-                  icon: Icons.storefront_outlined,
-                ),
-                const SizedBox(height: 12),
-                FormulaInfoCard(
-                  title: 'Neraca Kekayaan Bersih',
-                  valueText: RupiahFormatter.format(_allSummary!.netWorth),
-                  formulaText:
-                      'Rumus: Total Aset Aktif (${RupiahFormatter.format(_allSummary!.totalAssets)}) + Piutang (${RupiahFormatter.format(_allSummary!.totalReceivableRemaining)}) - Hutang (${RupiahFormatter.format(_allSummary!.totalDebtRemaining)}).',
-                  accentColor: AppColors.transfer,
-                  icon: Icons.account_balance_outlined,
-                ),
-              ],
+                  const SizedBox(height: 16),
+
+                  // BAGIAN 1: RINGKASAN ARUS KAS & SAVING RATE
+                  _SectionHeading('1. Ringkasan Arus Kas · $periodLabel'),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _SmallMetric(
+                          label: 'Pemasukan',
+                          value: RupiahFormatter.format(_summary!.monthIncome),
+                          color: AppColors.income,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _SmallMetric(
+                          label: 'Pengeluaran',
+                          value: RupiahFormatter.format(_summary!.monthExpense),
+                          color: AppColors.expense,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  FormulaInfoCard(
+                    title: 'Surplus / Defisit & Rasio Tabungan',
+                    valueText:
+                        '${RupiahFormatter.format(_summary!.monthIncome - _summary!.monthExpense)} (${_summary!.monthIncome > 0 ? (((_summary!.monthIncome - _summary!.monthExpense) / _summary!.monthIncome) * 100).toStringAsFixed(1) : '0'}%)',
+                    formulaText:
+                        'Rumus: Pemasukan (${RupiahFormatter.format(_summary!.monthIncome)}) − Pengeluaran (${RupiahFormatter.format(_summary!.monthExpense)}). Target Saving Rate sehat ≥ 20%.',
+                    accentColor:
+                        (_summary!.monthIncome - _summary!.monthExpense) >= 0
+                            ? AppColors.income
+                            : AppColors.expense,
+                    icon: Icons.analytics_outlined,
+                  ),
+                  const SizedBox(height: 16),
+
+                  // BAGIAN 2: GRAFIK TREN 6 BULAN
+                  _SectionHeading('2. Grafik Tren Arus Kas (6 Bulan)'),
+                  const SizedBox(height: 8),
+                  MonthlyTrendBarChart(
+                    title: 'Tren Pemasukan vs Pengeluaran',
+                    subtitle: '6 bulan hingga $periodLabel',
+                    points: _trend,
+                  ),
+                  const SizedBox(height: 16),
+
+                  // BAGIAN 3: GRAFIK DONUT & BREAKDOWN KATEGORI
+                  _SectionHeading('3. Pengeluaran per Kategori'),
+                  const SizedBox(height: 8),
+                  ExpenseDonutChart(
+                    title: 'Distribusi Pengeluaran',
+                    subtitle: 'Periode $periodLabel',
+                    items: _catBreakdown,
+                  ),
+                  const SizedBox(height: 16),
+
+                  // BAGIAN 4: SKOR KESEHATAN KEUANGAN
+                  _SectionHeading('4. Skor Kesehatan Keuangan'),
+                  const SizedBox(height: 8),
+                  FormulaInfoCard(
+                    title: _summary!.healthScore.label,
+                    valueText: '${_summary!.healthScore.score} / 100',
+                    formulaText: _summary!.healthScore.breakdown,
+                    accentColor: _summary!.healthScore.score >= 70
+                        ? AppColors.income
+                        : AppColors.primary,
+                    icon: Icons.health_and_safety_outlined,
+                  ),
+                  const SizedBox(height: 16),
+
+                  // BAGIAN 5: NERACA DOMPET & KEKAYAAN BERSIH
+                  _SectionHeading('5. Neraca Dompet & Kekayaan Bersih'),
+                  const SizedBox(height: 8),
+                  FormulaInfoCard(
+                    title: 'Kekayaan Bersih (Net Worth)',
+                    valueText: RupiahFormatter.format(_summary!.netWorth),
+                    formulaText:
+                        'Aset (${RupiahFormatter.format(_summary!.totalAssets)}) + Piutang (${RupiahFormatter.format(_summary!.totalReceivableRemaining)}) − Hutang (${RupiahFormatter.format(_summary!.totalDebtRemaining)}).',
+                    accentColor: AppColors.transfer,
+                    icon: Icons.account_balance_outlined,
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: Column(
+                      children: _accounts.isEmpty
+                          ? [
+                              const ListTile(
+                                title: Text('Belum ada dompet pada filter ini.'),
+                              )
+                            ]
+                          : _accounts.map((a) {
+                              return ListTile(
+                                dense: true,
+                                title: Text(a.name,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700)),
+                                subtitle: Text(a.walletRoleLabel,
+                                    style: const TextStyle(fontSize: 11.5)),
+                                trailing: Text(
+                                  RupiahFormatter.format(a.balance),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w800),
+                                ),
+                              );
+                            }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // BAGIAN 6: TARGET TABUNGAN & HUTANG/PIUTANG
+                  _SectionHeading('6. Progres Target & Hutang/Piutang'),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Target & Dana Darurat (${_targets.length} pos)',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 13.5),
+                          ),
+                          const SizedBox(height: 6),
+                          if (_targets.isEmpty)
+                            Text(
+                              'Belum ada target tabungan.',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.mutedText(context)),
+                            )
+                          else
+                            ..._targets.take(5).map((t) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(t.name,
+                                              style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w600)),
+                                          Text(
+                                            '${(t.progress * 100).round()}% · ${RupiahFormatter.format(t.currentAmount)}',
+                                            style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.primary),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      LinearProgressIndicator(
+                                        value: t.progress,
+                                        minHeight: 5,
+                                        backgroundColor:
+                                            AppColors.cardBorder(context),
+                                        valueColor:
+                                            const AlwaysStoppedAnimation(
+                                                AppColors.primary),
+                                      ),
+                                    ],
+                                  ),
+                                )),
+                          const Divider(height: 20),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Sisa Hutang (${_debts.where((d) => d.status != 'paid').length} aktif)',
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                              Text(
+                                RupiahFormatter.format(
+                                    _summary!.totalDebtRemaining),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.expense,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Sisa Piutang (${_receivables.where((r) => r.status != 'paid').length} aktif)',
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                              Text(
+                                RupiahFormatter.format(
+                                    _summary!.totalReceivableRemaining),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.income,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // BAGIAN 7: RINGKASAN BUKU BISNIS & EKSPOR
+                  _SectionHeading('7. Buku Bisnis / Side Hustle'),
+                  const SizedBox(height: 8),
+                  FormulaInfoCard(
+                    title: 'Laba Bersih Buku Bisnis ($periodLabel)',
+                    valueText: RupiahFormatter.format(
+                      _bizSummary!.monthIncome - _bizSummary!.monthExpense,
+                    ),
+                    formulaText:
+                        'Omset (${RupiahFormatter.format(_bizSummary!.monthIncome)}) − Biaya Operasional (${RupiahFormatter.format(_bizSummary!.monthExpense)}). Margin: ${_bizSummary!.monthIncome > 0 ? (((_bizSummary!.monthIncome - _bizSummary!.monthExpense) / _bizSummary!.monthIncome) * 100).toStringAsFixed(1) : '0'}%.',
+                    accentColor: AppColors.business,
+                    icon: Icons.storefront_outlined,
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: _exportCsv,
+                    icon: const Icon(Icons.table_view_rounded),
+                    label: Text('Ekspor Laporan $periodLabel (CSV / Excel)'),
+                  ),
+                ],
+              ),
             ),
+    );
+  }
+}
+
+class _SectionHeading extends StatelessWidget {
+  final String text;
+  const _SectionHeading(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w800,
+        color: AppColors.titleText(context),
+      ),
+    );
+  }
+}
+
+class _SmallMetric extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const _SmallMetric({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.cardBg(context),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.cardBorder(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: AppColors.mutedText(context),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
