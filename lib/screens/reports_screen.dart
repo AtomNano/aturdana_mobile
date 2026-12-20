@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 import '../data/models/models.dart';
 import '../data/services/finance_service.dart';
 import '../data/services/local_auth_service.dart';
+import '../data/services/pdf_report_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
 import '../widgets/finance_charts.dart';
@@ -23,13 +24,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   DashboardSummary? _summary;
   DashboardSummary? _bizSummary;
+  MomTrendInfo _mom = const MomTrendInfo();
   List<MonthlyTrendPoint> _trend = [];
   List<CategoryBreakdownItem> _catBreakdown = [];
   List<AccountModel> _accounts = [];
   List<TargetModel> _targets = [];
   List<DebtReceivableModel> _debts = [];
   List<DebtReceivableModel> _receivables = [];
+  List<TransactionModel> _transactions = [];
   bool _loading = true;
+  bool _exportingPdf = false;
 
   @override
   void initState() {
@@ -68,19 +72,66 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final debts = await FinanceService.instance.getDebtsOrReceivables('debt');
     final receivables =
         await FinanceService.instance.getDebtsOrReceivables('receivable');
+    final mom = await FinanceService.instance.getMomComparison(
+      bookType: _bookType,
+      month: _month,
+      year: _year,
+    );
+    final txs = await FinanceService.instance.getTransactions(
+      bookType: _bookType,
+      month: _month,
+      year: _year,
+      limit: 200,
+    );
 
     if (!mounted) return;
     setState(() {
       _summary = summary;
       _bizSummary = bizSummary;
+      _mom = mom;
       _trend = trend;
       _catBreakdown = catBreak;
       _accounts = accounts;
       _targets = targets;
       _debts = debts;
       _receivables = receivables;
+      _transactions = txs;
       _loading = false;
     });
+  }
+
+  Future<void> _exportPdf() async {
+    if (_summary == null || _bizSummary == null || _exportingPdf) return;
+    setState(() => _exportingPdf = true);
+    try {
+      final file = await PdfReportService.generateMonthlyPdf(
+        month: _month,
+        year: _year,
+        bookType: _bookType,
+        summary: _summary!,
+        bizSummary: _bizSummary!,
+        mom: _mom,
+        categoryBreakdown: _catBreakdown,
+        accounts: _accounts,
+        targets: _targets,
+        debts: _debts,
+        receivables: _receivables,
+        transactions: _transactions,
+      );
+      if (!mounted) return;
+      await Share.shareXFiles(
+        [XFile(file.path)],
+        text: 'Laporan Keuangan PDF 7-Bagian AturDana $_month/$_year',
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal membuat PDF: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exportingPdf = false);
+    }
   }
 
   Future<void> _exportCsv() async {
@@ -113,6 +164,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
       appBar: AppBar(
         title: const Text('Laporan Keuangan'),
         actions: [
+          IconButton(
+            icon: _exportingPdf
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.picture_as_pdf_rounded,
+                    color: AppColors.expense),
+            tooltip: 'Ekspor PDF 7-Bagian',
+            onPressed: _exportingPdf ? null : _exportPdf,
+          ),
           IconButton(
             icon: const Icon(Icons.file_download_outlined,
                 color: AppColors.primary),
@@ -212,6 +275,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           label: 'Pemasukan',
                           value: RupiahFormatter.format(_summary!.monthIncome),
                           color: AppColors.income,
+                          momPct: _mom.incomeChangePct,
+                          isExpense: false,
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -220,6 +285,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           label: 'Pengeluaran',
                           value: RupiahFormatter.format(_summary!.monthExpense),
                           color: AppColors.expense,
+                          momPct: _mom.expenseChangePct,
+                          isExpense: true,
                         ),
                       ),
                     ],
@@ -427,10 +494,104 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     icon: Icons.storefront_outlined,
                   ),
                   const SizedBox(height: 16),
-                  ElevatedButton.icon(
-                    onPressed: _exportCsv,
-                    icon: const Icon(Icons.table_view_rounded),
-                    label: Text('Ekspor Laporan $periodLabel (CSV / Excel)'),
+
+                  // DAFTAR TRANSAKSI PERIODE INI
+                  _SectionHeading(
+                      'Daftar Transaksi · $periodLabel (${_transactions.length})'),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: _transactions.isEmpty
+                        ? const ListTile(
+                            title: Text(
+                              'Belum ada transaksi pada periode ini.',
+                              style: TextStyle(fontSize: 13),
+                            ),
+                          )
+                        : Column(
+                            children: [
+                              ..._transactions.take(25).map((t) {
+                                final isIncome = t.type == 'income';
+                                final isTransfer = t.type == 'transfer';
+                                final color = isIncome
+                                    ? AppColors.income
+                                    : (isTransfer
+                                        ? AppColors.transfer
+                                        : AppColors.expense);
+                                final sign =
+                                    isIncome ? '+' : (isTransfer ? '' : '-');
+                                return ListTile(
+                                  dense: true,
+                                  title: Text(
+                                    t.categoryName ??
+                                        (isTransfer
+                                            ? 'Transfer / Tarik Tunai'
+                                            : 'Transaksi'),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    '${t.date} · ${t.accountName ?? '-'}${t.description.isNotEmpty ? ' · ${t.description}' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  trailing: Text(
+                                    '$sign${RupiahFormatter.format(t.amount)}',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: color,
+                                    ),
+                                  ),
+                                );
+                              }),
+                              if (_transactions.length > 25)
+                                Padding(
+                                  padding: const EdgeInsets.all(10),
+                                  child: Text(
+                                    'Menampilkan 25 transaksi terbaru. Ekspor PDF/CSV untuk melihat seluruh ${_transactions.length} transaksi.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: AppColors.mutedText(context),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _exportingPdf ? null : _exportPdf,
+                          icon: _exportingPdf
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.picture_as_pdf_rounded,
+                                  size: 18),
+                          label: const Text('Ekspor PDF 7-Bagian'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _exportCsv,
+                          icon: const Icon(Icons.table_view_rounded, size: 18),
+                          label: const Text('Ekspor CSV'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -460,15 +621,23 @@ class _SmallMetric extends StatelessWidget {
   final String label;
   final String value;
   final Color color;
+  final double? momPct;
+  final bool isExpense;
 
   const _SmallMetric({
     required this.label,
     required this.value,
     required this.color,
+    this.momPct,
+    this.isExpense = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final pct = momPct;
+    final bool isGood = pct == null
+        ? true
+        : (isExpense ? pct <= 0 : pct >= 0);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -498,6 +667,17 @@ class _SmallMetric extends StatelessWidget {
               color: color,
             ),
           ),
+          if (pct != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              '${pct >= 0 ? '▲ +' : '▼ '}${pct.toStringAsFixed(1)}% vs bln lalu',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: isGood ? AppColors.income : AppColors.expense,
+              ),
+            ),
+          ],
         ],
       ),
     );

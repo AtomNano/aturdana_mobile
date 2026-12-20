@@ -175,7 +175,11 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
-  Future<void> _openQuickAdd({String initialType = 'expense', bool atmPreset = false}) async {
+  Future<void> _openQuickAdd({
+    String initialType = 'expense',
+    bool atmPreset = false,
+    bool autoStartScan = false,
+  }) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -186,6 +190,7 @@ class _MainShellState extends State<MainShell> {
             : (_bookType == 'custodial' ? 'custodial' : 'personal'),
         initialType: initialType,
         atmWithdrawPreset: atmPreset,
+        autoStartScan: autoStartScan,
         onSaved: _triggerRefresh,
       ),
     );
@@ -245,6 +250,8 @@ class _MainShellState extends State<MainShell> {
         onRequestRefresh: _triggerRefresh,
         onQuickAction: (type, atm) =>
             _openQuickAdd(initialType: type, atmPreset: atm),
+        onScanReceipt: () =>
+            _openQuickAdd(initialType: 'expense', autoStartScan: true),
         onOpenWallets: () => _pushPage(const WalletsScreen()),
         onOpenRecurring: () => _pushPage(const RecurringScreen()),
         onOpenReports: () => _pushPage(const ReportsScreen()),

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/models/models.dart';
 import '../data/services/finance_service.dart';
+import '../data/services/receipt_scanner_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
 import 'rupiah_input_field.dart';
@@ -25,6 +26,7 @@ class TransactionSheet extends StatefulWidget {
   final String defaultBookType;
   final String initialType;
   final bool atmWithdrawPreset;
+  final bool autoStartScan;
   final TransactionModel? editTransaction;
   final VoidCallback onSaved;
 
@@ -33,6 +35,7 @@ class TransactionSheet extends StatefulWidget {
     this.defaultBookType = 'personal',
     this.initialType = 'expense',
     this.atmWithdrawPreset = false,
+    this.autoStartScan = false,
     this.editTransaction,
     required this.onSaved,
   });
@@ -68,6 +71,8 @@ class _TransactionSheetState extends State<TransactionSheet> {
   bool _templateSavedFlash = false;
   bool _loading = true;
   bool _saving = false;
+  bool _scanning = false;
+  String? _scanNote;
 
   @override
   void initState() {
@@ -154,6 +159,61 @@ class _TransactionSheetState extends State<TransactionSheet> {
           (sortedCats.isNotEmpty ? sortedCats.first.id : null);
       _loading = false;
     });
+
+    if (widget.autoStartScan && edit == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _runReceiptScan();
+      });
+    }
+  }
+
+  Future<void> _runReceiptScan() async {
+    if (_scanning) return;
+    setState(() => _scanning = true);
+    try {
+      final result = await ReceiptScannerService.pickSourceAndScan(context);
+      if (!mounted || result == null) return;
+
+      if (!result.hasAnyField) {
+        setState(() {
+          _scanNote =
+              'Teks struk tidak terbaca jelas. Silakan ketik nominal manual atau foto ulang dengan cahaya terang.';
+        });
+        return;
+      }
+
+      if (_type == 'transfer') {
+        await _onTypeChanged('expense');
+      }
+      if (!mounted) return;
+
+      final filledParts = <String>[];
+      setState(() {
+        if (result.amount != null && result.amount! > 0) {
+          _amountCtrl.text =
+              RupiahFormatter.format(result.amount!, withPrefix: false);
+          filledParts.add(RupiahFormatter.format(result.amount!));
+        }
+        if (result.date != null) {
+          _selectedDate = result.date!;
+          filledParts.add(DateFormat('dd/MM/yyyy').format(result.date!));
+        }
+        if (result.description != null && result.description!.isNotEmpty) {
+          _descCtrl.text = result.description!;
+          filledParts.add(result.description!);
+        }
+        _scanNote =
+            'Hasil Scan Struk: ${filledParts.join(' · ')}. Periksa kembali nominal & kategori sebelum menyimpan.';
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _scanNote = 'Gagal memindai struk: $e';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
   }
 
   List<CategoryModel> _sortCategories(List<CategoryModel> list, List<int> recent) {
@@ -536,18 +596,91 @@ class _TransactionSheetState extends State<TransactionSheet> {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          Text(
-                            widget.editTransaction != null
-                                ? 'Ubah Transaksi'
-                                : (widget.atmWithdrawPreset
-                                    ? 'Tarik Tunai ATM'
-                                    : 'Catat Transaksi'),
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.titleText(context),
-                            ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                widget.editTransaction != null
+                                    ? 'Ubah Transaksi'
+                                    : (widget.atmWithdrawPreset
+                                        ? 'Tarik Tunai ATM'
+                                        : 'Catat Transaksi'),
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.titleText(context),
+                                ),
+                              ),
+                              if (widget.editTransaction == null)
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: AppColors.orangeSoft,
+                                    foregroundColor: AppColors.primary,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  onPressed: _scanning ? null : _runReceiptScan,
+                                  icon: _scanning
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: AppColors.primary,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.document_scanner_rounded,
+                                          size: 16,
+                                        ),
+                                  label: Text(
+                                    _scanning ? 'Memindai...' : 'Scan Struk',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
+                          if (_scanNote != null) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: AppColors.orangeSoft,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: AppColors.primary.withValues(alpha: 0.4),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 16,
+                                    color: AppColors.primary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _scanNote!,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.primaryDark,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 12),
 
                           // 1. TYPE SWITCHER (Pengeluaran | Pemasukan | Transfer)

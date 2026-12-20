@@ -16,6 +16,7 @@ class DashboardScreen extends StatefulWidget {
   final int refreshToken;
   final VoidCallback onRequestRefresh;
   final void Function(String type, bool atmPreset) onQuickAction;
+  final VoidCallback onScanReceipt;
   final VoidCallback onOpenWallets;
   final VoidCallback onOpenRecurring;
   final VoidCallback onOpenReports;
@@ -28,6 +29,7 @@ class DashboardScreen extends StatefulWidget {
     required this.refreshToken,
     required this.onRequestRefresh,
     required this.onQuickAction,
+    required this.onScanReceipt,
     required this.onOpenWallets,
     required this.onOpenRecurring,
     required this.onOpenReports,
@@ -709,12 +711,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               const SizedBox(width: 8),
               _QuickActionBtn(
-                label: 'Transfer',
-                icon: Icons.swap_horiz_rounded,
+                label: 'Scan Struk',
+                icon: Icons.document_scanner_rounded,
                 fg: Colors.white,
                 bg: AppColors.primary,
                 solid: true,
-                onTap: () => widget.onQuickAction('transfer', false),
+                onTap: widget.onScanReceipt,
               ),
             ],
           ),

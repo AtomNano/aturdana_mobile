@@ -1,6 +1,7 @@
 import 'package:atur_dana_mobile/data/db/database_helper.dart';
 import 'package:atur_dana_mobile/data/services/app_updater_service.dart';
 import 'package:atur_dana_mobile/data/services/finance_service.dart';
+import 'package:atur_dana_mobile/data/services/receipt_scanner_service.dart';
 import 'package:atur_dana_mobile/utils/rupiah_formatter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -28,6 +29,26 @@ void main() {
       expect(RupiahFormatter.formatWithScale(100000), 'Rp 100.000 (100 Ribu)');
       expect(RupiahFormatter.formatWithScale(1500000), 'Rp 1.500.000 (1,5 Juta)');
       expect(RupiahFormatter.parseInt('Rp 1.500.000'), 1500000);
+    });
+  });
+
+  group('ReceiptScannerService parser', () {
+    test('ekstrak total, tanggal, dan nama merchant dari struk Indonesia', () {
+      const sampleReceipt = '''
+INDOMARET SUDIRMAN PADANG
+JL. JEND SUDIRMAN NO 12
+20/12/2026 14:32
+AQUA 600ML        4.500
+ROTI TAWAR       18.500
+KOPI KALENG      12.000
+TOTAL BAYAR   Rp 35.000
+TUNAI            50.000
+KEMBALI          15.000
+''';
+      final res = ReceiptScannerService.parseReceiptText(sampleReceipt);
+      expect(res.amount, 35000);
+      expect(res.date, DateTime(2026, 12, 20));
+      expect(res.description, 'INDOMARET SUDIRMAN PADANG');
     });
   });
 
