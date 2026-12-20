@@ -1,0 +1,123 @@
+import 'package:atur_dana_mobile/data/db/database_helper.dart';
+import 'package:atur_dana_mobile/data/services/finance_service.dart';
+import 'package:atur_dana_mobile/utils/rupiah_formatter.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  sqfliteFfiInit();
+
+  group('RupiahFormatter', () {
+    test('format angka & konfirmasi skala sesuai standar AturDana', () {
+      expect(RupiahFormatter.format(100000), 'Rp 100.000');
+      expect(RupiahFormatter.format(1500000), 'Rp 1.500.000');
+      expect(RupiahFormatter.formatWithScale(100000), 'Rp 100.000 (100 Ribu)');
+      expect(RupiahFormatter.formatWithScale(1500000), 'Rp 1.500.000 (1,5 Juta)');
+      expect(RupiahFormatter.parseInt('Rp 1.500.000'), 1500000);
+    });
+  });
+
+  group('FinanceService ACID Ledger & Backup/Restore', () {
+    late Database db;
+
+    setUp(() async {
+      db = await databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onCreate: (db, version) async {
+            await DatabaseHelper.createSchema(db);
+            await DatabaseHelper.seedDefaultCategories(db);
+          },
+        ),
+      );
+      await DatabaseHelper.instance.initForTest(db);
+    });
+
+    tearDown(() async {
+      await DatabaseHelper.instance.close();
+    });
+
+    test('mutasi pemasukan, pengeluaran, transfer+admin & soft delete akurat 100%', () async {
+      final svc = FinanceService.instance;
+      final cats = await svc.getCategories(type: 'expense');
+      final incCats = await svc.getCategories(type: 'income');
+      expect(cats.length, greaterThanOrEqualTo(15));
+      expect(incCats.length, greaterThanOrEqualTo(5));
+
+      final acc1 = await svc.createAccount(
+        name: 'BCA Utama',
+        type: 'bank',
+        walletRole: 'operational',
+        bookType: 'personal',
+        initialBalance: 1000000,
+      );
+      final acc2 = await svc.createAccount(
+        name: 'Dompet Tunai',
+        type: 'cash',
+        walletRole: 'operational',
+        bookType: 'personal',
+        initialBalance: 500000,
+      );
+
+      expect(await svc.getTotalSumBalance(), 1500000);
+
+      // Pemasukan +250.000 ke BCA -> 1.250.000
+      await svc.addTransaction(
+        accountId: acc1,
+        categoryId: incCats.first.id,
+        type: 'income',
+        amount: 250000,
+        date: '2026-12-20',
+        description: 'Bonus',
+      );
+
+      // Pengeluaran -75.000 dari Dompet Tunai -> 425.000
+      await svc.addTransaction(
+        accountId: acc2,
+        categoryId: cats.first.id,
+        type: 'expense',
+        amount: 75000,
+        date: '2026-12-20',
+        description: 'Makan siang',
+      );
+
+      // Transfer 200.000 + admin 2.500 dari BCA ke Tunai -> BCA 1.047.500, Tunai 625.000
+      final transferId = await svc.addTransaction(
+        accountId: acc1,
+        toAccountId: acc2,
+        type: 'transfer',
+        amount: 200000,
+        adminFee: 2500,
+        date: '2026-12-20',
+        description: 'Tarik tunai ATM',
+      );
+
+      var accounts = await svc.getAccounts();
+      expect(accounts.firstWhere((a) => a.id == acc1).balance, 1047500);
+      expect(accounts.firstWhere((a) => a.id == acc2).balance, 625000);
+      expect(await svc.getTotalSumBalance(), 1672500);
+
+      // Hapus transaksi transfer -> saldo kembali ke BCA 1.250.000 & Tunai 425.000
+      await svc.deleteTransaction(transferId);
+      accounts = await svc.getAccounts();
+      expect(accounts.firstWhere((a) => a.id == acc1).balance, 1250000);
+      expect(accounts.firstWhere((a) => a.id == acc2).balance, 425000);
+      expect(await svc.getTotalSumBalance(), 1675000);
+
+      // Tes Backup JSON & Restore -> SUM(balance) tetap 100% identik
+      final backupJson = await svc.exportBackupJsonString();
+      await svc.createAccount(
+        name: 'Dompet Sementara',
+        type: 'ewallet',
+        walletRole: 'operational',
+        bookType: 'personal',
+        initialBalance: 999999,
+      );
+      expect(await svc.getTotalSumBalance(), 1675000 + 999999);
+
+      await svc.importBackupFromJsonString(backupJson);
+      expect(await svc.getTotalSumBalance(), 1675000);
+    });
+  });
+}

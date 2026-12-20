@@ -1,0 +1,379 @@
+import 'package:flutter/material.dart';
+import '../data/models/models.dart';
+import '../data/services/finance_service.dart';
+import '../theme/app_theme.dart';
+import '../utils/rupiah_formatter.dart';
+import '../widgets/rupiah_input_field.dart';
+
+class WalletsScreen extends StatefulWidget {
+  const WalletsScreen({super.key});
+
+  @override
+  State<WalletsScreen> createState() => _WalletsScreenState();
+}
+
+class _WalletsScreenState extends State<WalletsScreen> {
+  List<AccountModel> _accounts = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final list = await FinanceService.instance.getAccounts();
+    if (mounted) {
+      setState(() {
+        _accounts = list;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _openWalletForm({AccountModel? edit}) async {
+    final formKey = GlobalKey<FormState>();
+    final nameCtrl = TextEditingController(text: edit?.name ?? '');
+    final initialCtrl = TextEditingController(
+      text: edit != null ? RupiahFormatter.format(edit.initialBalance, withPrefix: false) : '',
+    );
+    final heldCtrl = TextEditingController(
+      text: edit != null && edit.heldBalance > 0
+          ? RupiahFormatter.format(edit.heldBalance, withPrefix: false)
+          : '',
+    );
+    String type = edit?.type ?? 'bank';
+    String role = edit?.walletRole ?? 'operational';
+    String bookType = edit?.bookType ?? 'personal';
+    bool excludeFromTotal = edit?.excludeFromTotal ?? false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: SingleChildScrollView(
+                  child: Form(
+                    key: formKey,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          edit == null ? 'Tambah Dompet / Rekening' : 'Edit Dompet',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        TextFormField(
+                          controller: nameCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Nama Dompet / Rekening',
+                            hintText: 'Contoh: SeaBank / Bank Nagari / GoPay',
+                          ),
+                          validator: (v) => (v == null || v.trim().isEmpty)
+                              ? 'Nama dompet wajib diisi'
+                              : null,
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                initialValue: type,
+                                decoration: const InputDecoration(labelText: 'Jenis'),
+                                items: const [
+                                  DropdownMenuItem(value: 'cash', child: Text('Tunai')),
+                                  DropdownMenuItem(value: 'bank', child: Text('Bank')),
+                                  DropdownMenuItem(value: 'ewallet', child: Text('E-Wallet')),
+                                  DropdownMenuItem(value: 'investment', child: Text('Investasi')),
+                                ],
+                                onChanged: (v) {
+                                  if (v != null) setModalState(() => type = v);
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                initialValue: bookType,
+                                decoration: const InputDecoration(labelText: 'Buku Kas'),
+                                items: const [
+                                  DropdownMenuItem(value: 'personal', child: Text('Pribadi')),
+                                  DropdownMenuItem(value: 'business', child: Text('Bisnis')),
+                                ],
+                                onChanged: (v) {
+                                  if (v != null) setModalState(() => bookType = v);
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<String>(
+                          initialValue: role,
+                          decoration: const InputDecoration(
+                            labelText: 'Peran Fungsi Dompet',
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'operational',
+                              child: Text('Operasional / Harian'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'cold_saving',
+                              child: Text('Tabungan Dingin'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'business',
+                              child: Text('Operasional Bisnis'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'entrusted',
+                              child: Text('Dana Titipan / Kos-kosan'),
+                            ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) {
+                              setModalState(() {
+                                role = v;
+                                if (v == 'entrusted') excludeFromTotal = true;
+                              });
+                            }
+                          },
+                        ),
+                        if (edit == null) ...[
+                          const SizedBox(height: 12),
+                          RupiahInputField(
+                            controller: initialCtrl,
+                            label: 'Saldo Awal Saat Ini',
+                            hintText: '0',
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        RupiahInputField(
+                          controller: heldCtrl,
+                          label: 'Saldo Ditahan / Titipan di Rekening Ini (Opsional)',
+                          hintText: '0',
+                        ),
+                        const SizedBox(height: 8),
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Pisahkan dari Total Aset Pribadi',
+                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Cocok untuk rekening dana titipan agar tidak tercampur dengan uang pribadi',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          value: excludeFromTotal,
+                          onChanged: (v) => setModalState(() => excludeFromTotal = v),
+                        ),
+                        const SizedBox(height: 14),
+                        ElevatedButton(
+                          onPressed: () async {
+                            if (!formKey.currentState!.validate()) return;
+                            if (edit == null) {
+                              await FinanceService.instance.createAccount(
+                                name: nameCtrl.text.trim(),
+                                type: type,
+                                walletRole: role,
+                                bookType: bookType,
+                                initialBalance:
+                                    RupiahFormatter.parseInt(initialCtrl.text),
+                                heldBalance:
+                                    RupiahFormatter.parseInt(heldCtrl.text),
+                                excludeFromTotal: excludeFromTotal,
+                              );
+                            } else {
+                              await FinanceService.instance.updateAccount(
+                                id: edit.id!,
+                                name: nameCtrl.text.trim(),
+                                type: type,
+                                walletRole: role,
+                                bookType: bookType,
+                                heldBalance:
+                                    RupiahFormatter.parseInt(heldCtrl.text),
+                                excludeFromTotal: excludeFromTotal,
+                              );
+                            }
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            await _load();
+                          },
+                          child: Text(edit == null ? 'Simpan Dompet' : 'Simpan Perubahan'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totalAll = _accounts
+        .where((a) => !a.excludeFromTotal)
+        .fold<int>(0, (s, a) => s + a.balance);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Dompet & Rekening')),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _openWalletForm(),
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add),
+        label: const Text('Dompet'),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Total Saldo Aset Aktif',
+                        style: TextStyle(color: Colors.white70, fontSize: 13),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        RupiahFormatter.format(totalAll),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Rumus: Jumlah seluruh saldo dompet aktif yang tidak ditandai terpisah (dana titipan).',
+                        style: TextStyle(color: Colors.white70, fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (_accounts.isEmpty)
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(32),
+                      child: Text('Belum ada dompet. Tekan + Dompet untuk menambahkan.'),
+                    ),
+                  )
+                else
+                  ..._accounts.map((a) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Card(
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  a.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: a.excludeFromTotal
+                                      ? AppColors.warningBg
+                                      : AppColors.primaryLight,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  a.walletRoleLabel,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: a.excludeFromTotal
+                                        ? AppColors.warning
+                                        : AppColors.primaryDark,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  RupiahFormatter.format(a.balance),
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                if (a.heldBalance > 0)
+                                  Text(
+                                    'Ditahan: ${RupiahFormatter.format(a.heldBalance)} · Siap pakai: ${RupiahFormatter.format(a.usableBalance)}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.warning,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                if (a.excludeFromTotal)
+                                  const Text(
+                                    'Dipisahkan dari Total Aset Pribadi',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.edit_outlined),
+                            onPressed: () => _openWalletForm(edit: a),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+              ],
+            ),
+    );
+  }
+}
