@@ -59,7 +59,7 @@ class MainActivity : FlutterActivity() {
                             val file = File(filePath)
                             val apkUri = FileProvider.getUriForFile(
                                 this,
-                                "$packageName.fileprovider",
+                                "$packageName.aturdana_updater_provider",
                                 file
                             )
                             val intent = Intent(Intent.ACTION_VIEW).apply {
