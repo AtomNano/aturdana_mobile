@@ -233,6 +233,7 @@ class TargetModel {
   final String syncUuid;
   final String name;
   final String kind; // saving, emergency, plan
+  final String status; // active, completed
   final int targetAmount;
   final int currentAmount;
   final String? deadline;
@@ -245,6 +246,7 @@ class TargetModel {
     required this.syncUuid,
     required this.name,
     this.kind = 'saving',
+    this.status = 'active',
     required this.targetAmount,
     this.currentAmount = 0,
     this.deadline,
@@ -256,18 +258,85 @@ class TargetModel {
   double get progress =>
       targetAmount > 0 ? (currentAmount / targetAmount).clamp(0.0, 1.0) : 0.0;
 
+  int get remainingAmount {
+    final rem = targetAmount - currentAmount;
+    return rem < 0 ? 0 : rem;
+  }
+
   factory TargetModel.fromMap(Map<String, dynamic> map) {
     return TargetModel(
       id: map['id'] as int?,
       syncUuid: map['sync_uuid'] as String,
       name: map['name'] as String,
       kind: (map['kind'] as String?) ?? 'saving',
+      status: (map['status'] as String?) ?? 'active',
       targetAmount: (map['target_amount'] as num).round(),
       currentAmount: (map['current_amount'] as num?)?.round() ?? 0,
       deadline: map['deadline'] as String?,
       notes: (map['notes'] as String?) ?? '',
       updatedAt: map['updated_at'] as String,
       deletedAt: map['deleted_at'] as String?,
+    );
+  }
+}
+
+class TargetTransactionModel {
+  final int? id;
+  final int targetId;
+  final int amount;
+  final String direction; // deposit | withdraw
+  final String date;
+  final String notes;
+
+  const TargetTransactionModel({
+    this.id,
+    required this.targetId,
+    required this.amount,
+    required this.direction,
+    required this.date,
+    this.notes = '',
+  });
+
+  factory TargetTransactionModel.fromMap(Map<String, dynamic> map) {
+    return TargetTransactionModel(
+      id: map['id'] as int?,
+      targetId: map['target_id'] as int,
+      amount: (map['amount'] as num).round(),
+      direction: (map['direction'] as String?) ?? 'deposit',
+      date: (map['date'] as String?) ?? '',
+      notes: (map['notes'] as String?) ?? '',
+    );
+  }
+}
+
+class DebtPaymentModel {
+  final int? id;
+  final String kind; // debt | receivable
+  final int parentId;
+  final int amount;
+  final int? accountId;
+  final String date;
+  final String notes;
+
+  const DebtPaymentModel({
+    this.id,
+    required this.kind,
+    required this.parentId,
+    required this.amount,
+    this.accountId,
+    required this.date,
+    this.notes = '',
+  });
+
+  factory DebtPaymentModel.fromMap(Map<String, dynamic> map) {
+    return DebtPaymentModel(
+      id: map['id'] as int?,
+      kind: (map['kind'] as String?) ?? 'debt',
+      parentId: map['parent_id'] as int,
+      amount: (map['amount'] as num).round(),
+      accountId: map['account_id'] as int?,
+      date: (map['date'] as String?) ?? '',
+      notes: (map['notes'] as String?) ?? '',
     );
   }
 }

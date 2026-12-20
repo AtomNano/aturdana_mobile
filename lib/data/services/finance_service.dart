@@ -1068,13 +1068,17 @@ class FinanceService {
 
   // ======================== TARGETS, PLANS & DANA DARURAT ========================
 
-  Future<List<TargetModel>> getTargets({String? kind}) async {
+  Future<List<TargetModel>> getTargets({String? kind, String? status}) async {
     final db = await _db;
     final where = <String>['deleted_at IS NULL'];
     final args = <Object?>[];
     if (kind != null) {
       where.add('kind = ?');
       args.add(kind);
+    }
+    if (status != null) {
+      where.add('status = ?');
+      args.add(status);
     }
     final rows = await db.query(
       'targets',
@@ -1083,6 +1087,40 @@ class FinanceService {
       orderBy: "CASE WHEN kind = 'emergency' THEN 0 ELSE 1 END, id DESC",
     );
     return rows.map(TargetModel.fromMap).toList();
+  }
+
+  Future<void> updateTarget({
+    required int id,
+    required String name,
+    required int targetAmount,
+    String? deadline,
+    String notes = '',
+  }) async {
+    final db = await _db;
+    await db.update(
+      'targets',
+      {
+        'name': name.trim(),
+        'target_amount': targetAmount,
+        'deadline': deadline,
+        'notes': notes.trim(),
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<List<TargetTransactionModel>> getTargetTransactions(int targetId) async {
+    final db = await _db;
+    final rows = await db.query(
+      'target_transactions',
+      where: 'target_id = ? AND deleted_at IS NULL',
+      whereArgs: [targetId],
+      orderBy: 'date DESC, id DESC',
+    );
+    return rows.map(TargetTransactionModel.fromMap).toList();
   }
 
   Future<int> createTarget({
@@ -1111,9 +1149,11 @@ class FinanceService {
     required int targetId,
     required int deltaAmount,
     required String direction,
+    int? linkedAccountId,
     String notes = '',
   }) async {
     final db = await _db;
+    String targetName = 'Target';
     await db.transaction((txn) async {
       final rows = await txn.query(
         'targets',
@@ -1122,6 +1162,7 @@ class FinanceService {
         limit: 1,
       );
       if (rows.isEmpty) return;
+      targetName = (rows.first['name'] as String?) ?? 'Target';
       final current = (rows.first['current_amount'] as num).round();
       final next = direction == 'withdraw'
           ? (current - deltaAmount).clamp(0, 999999999999)
@@ -1150,9 +1191,22 @@ class FinanceService {
         'is_dirty': 1,
       });
     });
+
+    if (linkedAccountId != null && deltaAmount > 0) {
+      await addTransaction(
+        accountId: linkedAccountId,
+        type: direction == 'withdraw' ? 'income' : 'expense',
+        amount: deltaAmount,
+        bookType: 'personal',
+        date: DateTime.now().toIso8601String().substring(0, 10),
+        description: direction == 'withdraw'
+            ? '[Tarik Target] $targetName'
+            : '[Setor Target] $targetName',
+      );
+    }
   }
 
-  /// Realisasi Rencana Belanja: catat sebagai pengeluaran dari dompet & tandai rencana selesai.
+  /// Realisasi Rencana Belanja: catat pengeluaran & tandai status='completed' (tidak hilang).
   Future<void> realizeShoppingPlan({
     required TargetModel plan,
     required int accountId,
@@ -1169,7 +1223,18 @@ class FinanceService {
       description: '[Realisasi Belanja] ${plan.name}',
     );
     if (plan.id != null) {
-      await deleteTarget(plan.id!);
+      final db = await _db;
+      await db.update(
+        'targets',
+        {
+          'status': 'completed',
+          'current_amount': actualAmount,
+          'updated_at': _nowUtc(),
+          'is_dirty': 1,
+        },
+        where: 'id = ?',
+        whereArgs: [plan.id],
+      );
     }
   }
 
@@ -1218,31 +1283,133 @@ class FinanceService {
     });
   }
 
-  Future<void> payDebtOrReceivable({
+  Future<void> updateDebtOrReceivable({
     required String kind,
     required int id,
-    required int paymentAmount,
+    required String personName,
+    required int totalAmount,
+    String? dueDate,
+    String notes = '',
   }) async {
     final db = await _db;
     final table = kind == 'debt' ? 'debts' : 'receivables';
-    final rows = await db.query(table, where: 'id = ?', whereArgs: [id], limit: 1);
-    if (rows.isEmpty) return;
-    final total = (rows.first['total_amount'] as num).round();
-    final paid = (rows.first['paid_amount'] as num).round();
-    final nextPaid = (paid + paymentAmount).clamp(0, total);
-    final status = nextPaid >= total ? 'paid' : (nextPaid > 0 ? 'partial' : 'open');
-
     await db.update(
       table,
       {
-        'paid_amount': nextPaid,
-        'status': status,
+        'person_name': personName.trim(),
+        'total_amount': totalAmount,
+        'due_date': dueDate,
+        'notes': notes.trim(),
         'updated_at': _nowUtc(),
         'is_dirty': 1,
       },
       where: 'id = ?',
       whereArgs: [id],
     );
+  }
+
+  Future<List<DebtPaymentModel>> getDebtPayments(
+      String kind, int parentId) async {
+    final db = await _db;
+    final rows = await db.query(
+      'debt_payments',
+      where: 'kind = ? AND parent_id = ? AND deleted_at IS NULL',
+      whereArgs: [kind, parentId],
+      orderBy: 'date DESC, id DESC',
+    );
+    return rows.map(DebtPaymentModel.fromMap).toList();
+  }
+
+  Future<void> payDebtOrReceivable({
+    required String kind,
+    required int id,
+    required int paymentAmount,
+    int? linkedAccountId,
+    String notes = '',
+  }) async {
+    final db = await _db;
+    final table = kind == 'debt' ? 'debts' : 'receivables';
+    final rows = await db.query(table, where: 'id = ?', whereArgs: [id], limit: 1);
+    if (rows.isEmpty) return;
+    final personName = (rows.first['person_name'] as String?) ?? '';
+    final total = (rows.first['total_amount'] as num).round();
+    final paid = (rows.first['paid_amount'] as num).round();
+    final nextPaid = (paid + paymentAmount).clamp(0, total);
+    final status =
+        nextPaid >= total ? 'paid' : (nextPaid > 0 ? 'partial' : 'open');
+    final now = _nowUtc();
+
+    await db.transaction((txn) async {
+      await txn.update(
+        table,
+        {
+          'paid_amount': nextPaid,
+          'status': status,
+          'updated_at': now,
+          'is_dirty': 1,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await txn.insert('debt_payments', {
+        'sync_uuid': _uuid.v4(),
+        'kind': kind,
+        'parent_id': id,
+        'amount': paymentAmount,
+        'account_id': linkedAccountId,
+        'date': DateTime.now().toIso8601String().substring(0, 10),
+        'notes': notes.trim(),
+        'updated_at': now,
+        'is_dirty': 1,
+      });
+    });
+
+    if (linkedAccountId != null && paymentAmount > 0) {
+      await addTransaction(
+        accountId: linkedAccountId,
+        type: kind == 'debt' ? 'expense' : 'income',
+        amount: paymentAmount,
+        bookType: 'personal',
+        date: DateTime.now().toIso8601String().substring(0, 10),
+        description: kind == 'debt'
+            ? '[Bayar Hutang] $personName'
+            : '[Terima Piutang] $personName',
+      );
+    }
+  }
+
+  Future<void> voidDebtPayment(DebtPaymentModel payment) async {
+    if (payment.id == null) return;
+    final db = await _db;
+    final table = payment.kind == 'debt' ? 'debts' : 'receivables';
+    final now = _nowUtc();
+    await db.transaction((txn) async {
+      await txn.update(
+        'debt_payments',
+        {'deleted_at': now, 'updated_at': now, 'is_dirty': 1},
+        where: 'id = ?',
+        whereArgs: [payment.id],
+      );
+      final rows = await txn.query(table,
+          where: 'id = ?', whereArgs: [payment.parentId], limit: 1);
+      if (rows.isEmpty) return;
+      final total = (rows.first['total_amount'] as num).round();
+      final paid = (rows.first['paid_amount'] as num).round();
+      final nextPaid = (paid - payment.amount).clamp(0, total);
+      final status =
+          nextPaid >= total ? 'paid' : (nextPaid > 0 ? 'partial' : 'open');
+      await txn.update(
+        table,
+        {
+          'paid_amount': nextPaid,
+          'status': status,
+          'updated_at': now,
+          'is_dirty': 1,
+        },
+        where: 'id = ?',
+        whereArgs: [payment.parentId],
+      );
+    });
   }
 
   Future<void> deleteDebtOrReceivable(String kind, int id) async {
@@ -1743,13 +1910,14 @@ class FinanceService {
       'target_transactions',
       'debts',
       'receivables',
+      'debt_payments',
       'recurring_items',
       'income_sources',
       'people',
     ];
     final payload = <String, dynamic>{
       'app': 'AturDana Mobile',
-      'schema_version': 3,
+      'schema_version': 4,
       'exported_at': _nowUtc(),
       'checksum_total_balance': await getTotalSumBalance(),
       'tables': <String, dynamic>{},
@@ -1786,6 +1954,7 @@ class FinanceService {
     await db.transaction((txn) async {
       await txn.execute('PRAGMA foreign_keys = OFF');
       final order = [
+        'debt_payments',
         'income_sources',
         'people',
         'recurring_items',

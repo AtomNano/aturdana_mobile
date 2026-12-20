@@ -8,6 +8,7 @@ class LocalAuthService {
   static const _kPinHash = 'local_pin_hash';
   static const _kPinEnabled = 'local_pin_enabled';
   static const _kMonthlyLivingCost = 'monthly_living_cost';
+  static const _kEmergencyMonths = 'emergency_target_months';
 
   static String _hashPin(String pin) {
     return sha256.convert(utf8.encode('aturdana_local_v1_$pin')).toString();
@@ -68,5 +69,15 @@ class LocalAuthService {
   static Future<void> setMonthlyLivingCost(int amount) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kMonthlyLivingCost, amount);
+  }
+
+  static Future<int> getEmergencyTargetMonths() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_kEmergencyMonths) ?? 6;
+  }
+
+  static Future<void> setEmergencyTargetMonths(int months) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kEmergencyMonths, months);
   }
 }
