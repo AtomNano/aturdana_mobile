@@ -43,7 +43,7 @@ class AppUpdaterService {
   /// Default: GitHub Releases API publik (gratis 24/7).
   /// Bisa juga diganti ke URL server lokal laptop (mis. http://100.81.231.16:8787/version.json).
   static const String defaultGithubReleaseUrl =
-      'https://api.github.com/repos/rizkipm/atur_dana_mobile/releases/latest';
+      'https://api.github.com/repos/AtomNano/aturdana_mobile/releases/latest';
   static const String defaultLocalTailscaleUrl =
       'http://100.81.231.16:8787/version.json';
 
