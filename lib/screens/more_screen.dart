@@ -2,10 +2,12 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
+import '../data/services/app_updater_service.dart';
 import '../data/services/finance_service.dart';
 import '../data/services/local_auth_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
+import '../widgets/update_dialog.dart';
 import 'business_book_screen.dart';
 import 'categories_screen.dart';
 import 'debts_screen.dart';
@@ -28,6 +30,10 @@ class MoreScreen extends StatefulWidget {
 class _MoreScreenState extends State<MoreScreen> {
   String _userName = 'Pengguna';
   bool _pinEnabled = false;
+  AppVersionInfo _appVersion =
+      const AppVersionInfo(versionName: '1.1.0', versionCode: 2);
+  String _updateSourceUrl = AppUpdaterService.defaultGithubReleaseUrl;
+  bool _checkingUpdate = false;
 
   @override
   void initState() {
@@ -38,12 +44,116 @@ class _MoreScreenState extends State<MoreScreen> {
   Future<void> _loadProfile() async {
     final name = await LocalAuthService.getUserName();
     final pin = await LocalAuthService.isPinEnabled();
+    final ver = await AppUpdaterService.getCurrentVersion();
+    final url = await AppUpdaterService.getUpdateSourceUrl();
     if (mounted) {
       setState(() {
         _userName = name;
         _pinEnabled = pin;
+        _appVersion = ver;
+        _updateSourceUrl = url;
       });
     }
+  }
+
+  Future<void> _checkUpdateManual() async {
+    setState(() => _checkingUpdate = true);
+    try {
+      final info = await AppUpdaterService.checkForUpdate();
+      if (!mounted) return;
+      if (info == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Belum ada file APK rilis di sumber update saat ini.'),
+          ),
+        );
+      } else if (info.hasUpdate) {
+        await UpdateDialog.show(context, info);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'AturDana sudah versi terbaru (${_appVersion.display}) ✓',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Tidak dapat menghubungi sumber update (pastikan internet / server laptop aktif): $e',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
+  }
+
+  Future<void> _editUpdateSource() async {
+    final ctrl = TextEditingController(text: _updateSourceUrl);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sumber Update Aplikasi'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctrl,
+                decoration: const InputDecoration(
+                  labelText: 'URL GitHub Releases / version.json',
+                  hintText: 'https://api.github.com/repos/.../releases/latest',
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Preset Cepat:',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ActionChip(
+                    label: const Text('GitHub Releases',
+                        style: TextStyle(fontSize: 11)),
+                    onPressed: () =>
+                        ctrl.text = AppUpdaterService.defaultGithubReleaseUrl,
+                  ),
+                  ActionChip(
+                    label: const Text('Laptop Tailscale (:8787)',
+                        style: TextStyle(fontSize: 11)),
+                    onPressed: () =>
+                        ctrl.text = AppUpdaterService.defaultLocalTailscaleUrl,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              await AppUpdaterService.setUpdateSourceUrl(ctrl.text);
+              if (ctx.mounted) Navigator.pop(ctx);
+              await _loadProfile();
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _push(Widget page) async {
@@ -324,6 +434,34 @@ class _MoreScreenState extends State<MoreScreen> {
                 subtitle: const Text('Pulihkan seluruh data dari file backup'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _importBackup,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: _checkingUpdate
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.system_update_rounded,
+                        color: AppColors.primary),
+                title: const Text('Cek Pembaruan Aplikasi'),
+                subtitle: Text('Terpasang: ${_appVersion.display}'),
+                trailing: const Icon(Icons.refresh_rounded),
+                onTap: _checkingUpdate ? null : _checkUpdateManual,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.link_rounded,
+                    color: AppColors.textMuted),
+                title: const Text('Sumber Update (GitHub / Laptop)'),
+                subtitle: Text(
+                  _updateSourceUrl,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.edit_outlined, size: 18),
+                onTap: _editUpdateSource,
               ),
             ],
           ),

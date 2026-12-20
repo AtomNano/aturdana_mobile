@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import '../data/services/app_updater_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/aturdana_drawer.dart';
 import '../widgets/transaction_sheet.dart';
+import '../widgets/update_dialog.dart';
 import 'budgets_screen.dart';
 import 'business_book_screen.dart';
 import 'categories_screen.dart';
@@ -28,6 +30,24 @@ class _MainShellState extends State<MainShell> {
   int _tabIndex = 0;
   String _bookType = 'all'; // all, personal, business, custodial
   int _refreshToken = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _silentCheckUpdate();
+  }
+
+  Future<void> _silentCheckUpdate() async {
+    await Future<void>.delayed(const Duration(seconds: 2));
+    try {
+      final info = await AppUpdaterService.checkForUpdate();
+      if (mounted && info != null && info.hasUpdate) {
+        await UpdateDialog.show(context, info);
+      }
+    } catch (_) {
+      // Mode offline / server tidak aktif -> diam-diam abaikan
+    }
+  }
 
   void _triggerRefresh() {
     setState(() => _refreshToken++);

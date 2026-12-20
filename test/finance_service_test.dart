@@ -1,4 +1,5 @@
 import 'package:atur_dana_mobile/data/db/database_helper.dart';
+import 'package:atur_dana_mobile/data/services/app_updater_service.dart';
 import 'package:atur_dana_mobile/data/services/finance_service.dart';
 import 'package:atur_dana_mobile/utils/rupiah_formatter.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,19 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   sqfliteFfiInit();
+
+  group('AppUpdaterService version comparison', () {
+    test('deteksi versi & build number lebih baru secara akurat', () {
+      expect(AppUpdaterService.isNewerVersion('1.2.0', '1.1.0'), isTrue);
+      expect(AppUpdaterService.isNewerVersion('v1.1.1', '1.1.0'), isTrue);
+      expect(AppUpdaterService.isNewerVersion('1.1.0', '1.1.0'), isFalse);
+      expect(AppUpdaterService.isNewerVersion('1.0.9', '1.1.0'), isFalse);
+      expect(
+        AppUpdaterService.isNewerVersion('1.1.0', '1.1.0', latestBuild: 3, currentBuild: 2),
+        isTrue,
+      );
+    });
+  });
 
   group('RupiahFormatter', () {
     test('format angka & konfirmasi skala sesuai standar AturDana', () {
