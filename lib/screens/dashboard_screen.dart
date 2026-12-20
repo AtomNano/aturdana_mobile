@@ -232,7 +232,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   RichText(
                     text: TextSpan(
                       style: TextStyle(
-                        fontSize: 21,
+                        fontFamily: AppColors.fontFamily,
+                        fontSize: 20,
                         fontWeight: FontWeight.w800,
                         color: AppColors.titleText(context),
                       ),
@@ -406,9 +407,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Container(
                       padding: const EdgeInsets.all(3),
                       decoration: BoxDecoration(
-                        color: AppColors.isDark(context)
-                            ? const Color(0xFF0F172A)
-                            : const Color(0xFFF1F5F9),
+                        color: AppColors.subtleBg(context),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Row(
@@ -437,9 +436,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         height: 32,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: AppColors.isDark(context)
-                              ? const Color(0xFF1E293B)
-                              : const Color(0xFFF1F5F9),
+                          color: AppColors.subtleBg(context),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Icon(
@@ -481,16 +478,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  _fmt(_heroMode == 'usable'
-                      ? s.totalUsableOperational
-                      : s.netWorth),
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w900,
-                    color: AppColors.titleText(context),
+                  Text(
+                    _fmt(_heroMode == 'usable'
+                        ? s.totalUsableOperational
+                        : s.netWorth),
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.titleText(context),
+                    ),
                   ),
-                ),
                 const SizedBox(height: 10),
                 Divider(height: 1, color: AppColors.cardBorder(context)),
                 const SizedBox(height: 8),
@@ -911,9 +908,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                   decoration: BoxDecoration(
-                    color: AppColors.isDark(context)
-                        ? const Color(0xFF0F172A)
-                        : const Color(0xFFF8FAFC),
+                    color: AppColors.subtleBg(context),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: AppColors.cardBorder(context)),
                   ),
@@ -967,9 +962,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: AppColors.isDark(context)
-                                ? const Color(0xFF0F172A).withValues(alpha: 0.6)
-                                : const Color(0xFFF8FAFC),
+                            color: AppColors.subtleBg(context),
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(
                                 color: AppColors.cardBorder(context)),

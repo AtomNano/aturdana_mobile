@@ -88,7 +88,8 @@ class _AturDanaDrawerState extends State<AturDanaDrawer> {
                         RichText(
                           text: TextSpan(
                             style: TextStyle(
-                              fontSize: 18,
+                              fontFamily: AppColors.fontFamily,
+                              fontSize: 17,
                               fontWeight: FontWeight.w800,
                               color: AppColors.titleText(context),
                             ),

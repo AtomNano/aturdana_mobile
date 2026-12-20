@@ -59,9 +59,9 @@ class _WalletsScreenState extends State<WalletsScreen> {
               padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
               child: Container(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                decoration: BoxDecoration(
+                  color: AppColors.cardBg(ctx),
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
                 ),
                 child: SingleChildScrollView(
                   child: Form(
@@ -312,22 +312,22 @@ class _WalletsScreenState extends State<WalletsScreen> {
                                   horizontal: 8,
                                   vertical: 3,
                                 ),
-                                decoration: BoxDecoration(
-                                  color: a.excludeFromTotal
-                                      ? AppColors.warningBg
-                                      : AppColors.primaryLight,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  a.walletRoleLabel,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
+                                  decoration: BoxDecoration(
                                     color: a.excludeFromTotal
-                                        ? AppColors.warning
-                                        : AppColors.primaryDark,
+                                        ? AppColors.warning.withValues(alpha: 0.14)
+                                        : AppColors.orangeSoft,
+                                    borderRadius: BorderRadius.circular(8),
                                   ),
-                                ),
+                                  child: Text(
+                                    a.walletRoleLabel,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: a.excludeFromTotal
+                                          ? AppColors.warning
+                                          : AppColors.primary,
+                                    ),
+                                  ),
                               ),
                             ],
                           ),
@@ -336,14 +336,14 @@ class _WalletsScreenState extends State<WalletsScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  RupiahFormatter.format(a.balance),
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.textPrimary,
+                                  Text(
+                                    RupiahFormatter.format(a.balance),
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.titleText(context),
+                                    ),
                                   ),
-                                ),
                                 if (a.heldBalance > 0)
                                   Text(
                                     'Ditahan: ${RupiahFormatter.format(a.heldBalance)} · Siap pakai: ${RupiahFormatter.format(a.usableBalance)}',

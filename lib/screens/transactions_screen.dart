@@ -172,10 +172,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _items.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
                           'Belum ada transaksi yang sesuai filter.',
-                          style: TextStyle(color: AppColors.textSecondary),
+                          style: TextStyle(color: AppColors.mutedText(context)),
                         ),
                       )
                     : RefreshIndicator(
@@ -195,10 +195,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                   ),
                                   child: Text(
                                     date,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w700,
-                                      color: AppColors.textSecondary,
+                                      color: AppColors.mutedText(context),
                                     ),
                                   ),
                                 ),

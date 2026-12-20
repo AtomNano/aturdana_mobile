@@ -179,6 +179,7 @@ class _MainShellState extends State<MainShell> {
             RichText(
               text: TextSpan(
                 style: TextStyle(
+                  fontFamily: AppColors.fontFamily,
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
                   color: AppColors.titleText(context),

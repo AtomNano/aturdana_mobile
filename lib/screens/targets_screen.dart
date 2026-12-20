@@ -48,9 +48,9 @@ class _TargetsScreenState extends State<TargetsScreen> {
           padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
           child: Container(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            decoration: BoxDecoration(
+              color: AppColors.cardBg(ctx),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
             ),
             child: SingleChildScrollView(
               child: Form(
@@ -176,13 +176,13 @@ class _TargetsScreenState extends State<TargetsScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _targets.isEmpty
-              ? const Center(
+              ? Center(
                   child: Padding(
-                    padding: EdgeInsets.all(24),
+                    padding: const EdgeInsets.all(24),
                     child: Text(
                       'Belum ada target tabungan atau pos dana darurat. Tekan + Target untuk membuat.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.textSecondary),
+                      style: TextStyle(color: AppColors.mutedText(context)),
                     ),
                   ),
                 )
@@ -220,7 +220,7 @@ class _TargetsScreenState extends State<TargetsScreen> {
                                       vertical: 3,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: AppColors.primaryLight,
+                                      color: AppColors.orangeSoft,
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Text(
@@ -228,7 +228,7 @@ class _TargetsScreenState extends State<TargetsScreen> {
                                       style: const TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
-                                        color: AppColors.primaryDark,
+                                        color: AppColors.primary,
                                       ),
                                     ),
                                   ),
@@ -240,7 +240,7 @@ class _TargetsScreenState extends State<TargetsScreen> {
                                 child: LinearProgressIndicator(
                                   value: t.progress,
                                   minHeight: 8,
-                                  backgroundColor: AppColors.border,
+                                  backgroundColor: AppColors.cardBorder(context),
                                   valueColor: const AlwaysStoppedAnimation(
                                     AppColors.primary,
                                   ),

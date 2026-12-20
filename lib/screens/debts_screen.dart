@@ -59,9 +59,9 @@ class _DebtsScreenState extends State<DebtsScreen>
         padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
         child: Container(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          decoration: BoxDecoration(
+            color: AppColors.cardBg(ctx),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           ),
           child: Form(
             key: formKey,
@@ -170,7 +170,7 @@ class _DebtsScreenState extends State<DebtsScreen>
       return Center(
         child: Text(
           emptyLabel,
-          style: const TextStyle(color: AppColors.textSecondary),
+          style: TextStyle(color: AppColors.mutedText(context)),
         ),
       );
     }
@@ -205,7 +205,9 @@ class _DebtsScreenState extends State<DebtsScreen>
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: isPaid ? AppColors.incomeBg : AppColors.warningBg,
+                          color: isPaid
+                              ? AppColors.income.withValues(alpha: 0.14)
+                              : AppColors.warning.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
@@ -222,9 +224,9 @@ class _DebtsScreenState extends State<DebtsScreen>
                   const SizedBox(height: 6),
                   Text(
                     'Terbayar: ${RupiahFormatter.format(item.paidAmount)} dari ${RupiahFormatter.format(item.totalAmount)}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12.5,
-                      color: AppColors.textSecondary,
+                      color: AppColors.mutedText(context),
                     ),
                   ),
                   if (item.notes.isNotEmpty) ...[

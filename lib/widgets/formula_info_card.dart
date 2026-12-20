@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
-/// Kartu metrik dengan transparansi asal angka / rumus wajib AturDana (Light & Dark Mode).
+/// Kartu metrik ringkas dengan transparansi rumus (Light & Dark Mode konsisten).
 class FormulaInfoCard extends StatelessWidget {
   final String title;
   final String valueText;
@@ -22,13 +22,11 @@ class FormulaInfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = AppColors.isDark(context);
-
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppColors.cardBg(context),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.cardBorder(context)),
       ),
       child: Column(
@@ -37,19 +35,19 @@ class FormulaInfoCard extends StatelessWidget {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(7),
                 decoration: BoxDecoration(
                   color: accentColor.withValues(alpha: 0.13),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(icon, size: 18, color: accentColor),
+                child: Icon(icon, size: 17, color: accentColor),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   title,
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w700,
                     color: AppColors.bodyText(context),
                   ),
@@ -58,48 +56,30 @@ class FormulaInfoCard extends StatelessWidget {
               ?trailing,
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Text(
             valueText,
             style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w900,
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
               color: accentColor,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF0F172A)
-                  : AppColors.bgPageLight,
-              borderRadius: BorderRadius.circular(10),
+              color: AppColors.subtleBg(context),
+              borderRadius: BorderRadius.circular(8),
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: Icon(
-                    Icons.functions,
-                    size: 13,
-                    color: AppColors.mutedText(context),
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    formulaText,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: AppColors.mutedText(context),
-                      height: 1.35,
-                    ),
-                  ),
-                ),
-              ],
+            child: Text(
+              formulaText,
+              style: TextStyle(
+                fontSize: 11,
+                color: AppColors.mutedText(context),
+                height: 1.35,
+              ),
             ),
           ),
         ],

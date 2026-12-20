@@ -45,25 +45,33 @@ class _PinLockScreenState extends State<PinLockScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.surface,
+      backgroundColor: AppColors.pageBg(context),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
           child: Column(
             children: [
               const Spacer(),
-              const Icon(
-                Icons.lock_rounded,
-                size: 48,
-                color: AppColors.primary,
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.asset(
+                  'assets/images/logo-aturdana-icon.png',
+                  width: 56,
+                  height: 56,
+                  errorBuilder: (_, _, _) => const Icon(
+                    Icons.lock_rounded,
+                    size: 48,
+                    color: AppColors.primary,
+                  ),
+                ),
               ),
               const SizedBox(height: 14),
-              const Text(
+              Text(
                 'Masukkan PIN AturDana',
                 style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.titleText(context),
                 ),
               ),
               const SizedBox(height: 20),
@@ -73,13 +81,15 @@ class _PinLockScreenState extends State<PinLockScreen> {
                   final filled = i < _pin.length;
                   return Container(
                     margin: const EdgeInsets.symmetric(horizontal: 8),
-                    width: 16,
-                    height: 16,
+                    width: 15,
+                    height: 15,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: filled ? AppColors.primary : Colors.transparent,
                       border: Border.all(
-                        color: filled ? AppColors.primary : AppColors.textMuted,
+                        color: filled
+                            ? AppColors.primary
+                            : AppColors.mutedText(context),
                         width: 2,
                       ),
                     ),
@@ -116,8 +126,12 @@ class _PinLockScreenState extends State<PinLockScreen> {
                   InkWell(
                     borderRadius: BorderRadius.circular(16),
                     onTap: _onBackspace,
-                    child: const Center(
-                      child: Icon(Icons.backspace_outlined, size: 24),
+                    child: Center(
+                      child: Icon(
+                        Icons.backspace_outlined,
+                        size: 24,
+                        color: AppColors.titleText(context),
+                      ),
                     ),
                   ),
                 ],
@@ -140,7 +154,7 @@ class _PinKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white,
+      color: AppColors.cardBg(context),
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -149,14 +163,14 @@ class _PinKey extends StatelessWidget {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.border),
+            border: Border.all(color: AppColors.cardBorder(context)),
           ),
           child: Text(
             label,
-            style: const TextStyle(
-              fontSize: 22,
+            style: TextStyle(
+              fontSize: 21,
               fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
+              color: AppColors.titleText(context),
             ),
           ),
         ),
