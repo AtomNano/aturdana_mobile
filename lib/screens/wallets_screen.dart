@@ -216,6 +216,26 @@ class _WalletsScreenState extends State<WalletsScreen> {
                           },
                           child: Text(edit == null ? 'Simpan Dompet' : 'Simpan Perubahan'),
                         ),
+                        if (edit != null) ...[
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.expense,
+                                side: BorderSide(
+                                  color: AppColors.expense.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              onPressed: () async {
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                await _confirmDeleteWallet(edit);
+                              },
+                              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                              label: const Text('Hapus Dompet Ini'),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -226,6 +246,41 @@ class _WalletsScreenState extends State<WalletsScreen> {
         );
       },
     );
+  }
+
+  Future<void> _confirmDeleteWallet(AccountModel acc) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Hapus Dompet "${acc.name}"?'),
+        content: Text(
+          'Dompet dengan saldo ${RupiahFormatter.format(acc.balance)} akan dinonaktifkan dan dikeluarkan dari daftar dompet aktif. Riwayat transaksi lama tetap aman tersimpan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.expense,
+              minimumSize: const Size(90, 40),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && acc.id != null) {
+      await FinanceService.instance.deleteAccount(acc.id!);
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Dompet "${acc.name}" berhasil dihapus')),
+        );
+      }
+    }
   }
 
   @override
@@ -364,9 +419,24 @@ class _WalletsScreenState extends State<WalletsScreen> {
                               ],
                             ),
                           ),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.edit_outlined),
-                            onPressed: () => _openWalletForm(edit: a),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.edit_outlined, size: 20),
+                                tooltip: 'Edit Dompet',
+                                onPressed: () => _openWalletForm(edit: a),
+                              ),
+                              IconButton(
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 20,
+                                  color: AppColors.expense,
+                                ),
+                                tooltip: 'Hapus Dompet',
+                                onPressed: () => _confirmDeleteWallet(a),
+                              ),
+                            ],
                           ),
                         ),
                       ),
