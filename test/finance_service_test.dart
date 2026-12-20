@@ -132,6 +132,33 @@ void main() {
 
       await svc.importBackupFromJsonString(backupJson);
       expect(await svc.getTotalSumBalance(), 1675000);
+
+      // Tes Edit Transaksi & Bulk Delete (Gelombang 1 v1.3.0)
+      final txEditId = await svc.addTransaction(
+        accountId: acc1,
+        categoryId: cats.first.id,
+        type: 'expense',
+        amount: 50000,
+        date: '2026-12-20',
+      );
+      expect(await svc.getTotalSumBalance(), 1625000);
+
+      // Edit: pindah dompet ke acc2 & naikkan nominal jadi 100.000
+      await svc.updateTransaction(
+        id: txEditId,
+        accountId: acc2,
+        categoryId: cats.first.id,
+        type: 'expense',
+        amount: 100000,
+        date: '2026-12-20',
+      );
+      accounts = await svc.getAccounts();
+      expect(accounts.firstWhere((a) => a.id == acc1).balance, 1250000);
+      expect(accounts.firstWhere((a) => a.id == acc2).balance, 325000);
+
+      // Bulk delete -> saldo pulih ke 1.675.000
+      await svc.bulkDeleteTransactions([txEditId]);
+      expect(await svc.getTotalSumBalance(), 1675000);
     });
   });
 }

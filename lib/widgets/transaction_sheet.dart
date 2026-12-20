@@ -25,6 +25,7 @@ class TransactionSheet extends StatefulWidget {
   final String defaultBookType;
   final String initialType;
   final bool atmWithdrawPreset;
+  final TransactionModel? editTransaction;
   final VoidCallback onSaved;
 
   const TransactionSheet({
@@ -32,6 +33,7 @@ class TransactionSheet extends StatefulWidget {
     this.defaultBookType = 'personal',
     this.initialType = 'expense',
     this.atmWithdrawPreset = false,
+    this.editTransaction,
     required this.onSaved,
   });
 
@@ -70,10 +72,23 @@ class _TransactionSheetState extends State<TransactionSheet> {
   @override
   void initState() {
     super.initState();
-    _type = widget.atmWithdrawPreset ? 'transfer' : widget.initialType;
-    _bookType = widget.defaultBookType;
-    if (widget.atmWithdrawPreset) {
-      _descCtrl.text = 'Tarik Tunai ATM';
+    final edit = widget.editTransaction;
+    if (edit != null) {
+      _type = edit.type;
+      _bookType = edit.bookType;
+      _selectedDate = DateTime.tryParse(edit.date) ?? DateTime.now();
+      _amountCtrl.text = RupiahFormatter.format(edit.amount, withPrefix: false);
+      if (edit.adminFee > 0) {
+        _adminFeeCtrl.text =
+            RupiahFormatter.format(edit.adminFee, withPrefix: false);
+      }
+      _descCtrl.text = edit.description;
+    } else {
+      _type = widget.atmWithdrawPreset ? 'transfer' : widget.initialType;
+      _bookType = widget.defaultBookType;
+      if (widget.atmWithdrawPreset) {
+        _descCtrl.text = 'Tarik Tunai ATM';
+      }
     }
     _loadOptions();
   }
@@ -111,10 +126,11 @@ class _TransactionSheetState extends State<TransactionSheet> {
 
     if (!mounted) return;
 
-    int? fromId = accounts.isNotEmpty ? accounts.first.id : null;
-    int? toId = accounts.length > 1 ? accounts[1].id : null;
+    final edit = widget.editTransaction;
+    int? fromId = edit?.accountId ?? (accounts.isNotEmpty ? accounts.first.id : null);
+    int? toId = edit?.toAccountId ?? (accounts.length > 1 ? accounts[1].id : null);
 
-    if (widget.atmWithdrawPreset && accounts.length > 1) {
+    if (edit == null && widget.atmWithdrawPreset && accounts.length > 1) {
       final bank = accounts.where((a) => a.type == 'bank').firstOrNull;
       final cash = accounts.where((a) => a.type == 'cash').firstOrNull;
       if (bank != null && cash != null && bank.id != cash.id) {
@@ -134,7 +150,8 @@ class _TransactionSheetState extends State<TransactionSheet> {
       _budgetByCategory = {for (final b in budgets) b.categoryId: b};
       _accountId = fromId;
       _toAccountId = toId;
-      _categoryId = sortedCats.isNotEmpty ? sortedCats.first.id : null;
+      _categoryId = edit?.categoryId ??
+          (sortedCats.isNotEmpty ? sortedCats.first.id : null);
       _loading = false;
     });
   }
@@ -411,19 +428,36 @@ class _TransactionSheetState extends State<TransactionSheet> {
       if (_categoryId != null) {
         await _rememberCategory(_categoryId!);
       }
-      await FinanceService.instance.addTransaction(
-        accountId: _accountId!,
-        toAccountId: _type == 'transfer' ? _toAccountId : null,
-        categoryId: _type == 'transfer' ? null : _categoryId,
-        type: _type,
-        amount: RupiahFormatter.parseInt(_amountCtrl.text),
-        adminFee: _type == 'transfer'
-            ? RupiahFormatter.parseInt(_adminFeeCtrl.text)
-            : 0,
-        bookType: _bookType,
-        date: DateFormat('yyyy-MM-dd').format(_selectedDate),
-        description: _descCtrl.text.trim(),
-      );
+      if (widget.editTransaction != null && widget.editTransaction!.id != null) {
+        await FinanceService.instance.updateTransaction(
+          id: widget.editTransaction!.id!,
+          accountId: _accountId!,
+          toAccountId: _type == 'transfer' ? _toAccountId : null,
+          categoryId: _type == 'transfer' ? null : _categoryId,
+          type: _type,
+          amount: RupiahFormatter.parseInt(_amountCtrl.text),
+          adminFee: _type == 'transfer'
+              ? RupiahFormatter.parseInt(_adminFeeCtrl.text)
+              : 0,
+          bookType: _bookType,
+          date: DateFormat('yyyy-MM-dd').format(_selectedDate),
+          description: _descCtrl.text.trim(),
+        );
+      } else {
+        await FinanceService.instance.addTransaction(
+          accountId: _accountId!,
+          toAccountId: _type == 'transfer' ? _toAccountId : null,
+          categoryId: _type == 'transfer' ? null : _categoryId,
+          type: _type,
+          amount: RupiahFormatter.parseInt(_amountCtrl.text),
+          adminFee: _type == 'transfer'
+              ? RupiahFormatter.parseInt(_adminFeeCtrl.text)
+              : 0,
+          bookType: _bookType,
+          date: DateFormat('yyyy-MM-dd').format(_selectedDate),
+          description: _descCtrl.text.trim(),
+        );
+      }
       if (mounted) {
         widget.onSaved();
         Navigator.pop(context);
@@ -503,9 +537,11 @@ class _TransactionSheetState extends State<TransactionSheet> {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            widget.atmWithdrawPreset
-                                ? 'Tarik Tunai ATM'
-                                : 'Catat Transaksi',
+                            widget.editTransaction != null
+                                ? 'Ubah Transaksi'
+                                : (widget.atmWithdrawPreset
+                                    ? 'Tarik Tunai ATM'
+                                    : 'Catat Transaksi'),
                             style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w800,
@@ -1333,7 +1369,11 @@ class _TransactionSheetState extends State<TransactionSheet> {
                                   )
                                 : const Icon(Icons.check_rounded),
                             label: Text(
-                              _saving ? 'Menyimpan...' : 'Simpan Transaksi',
+                              _saving
+                                  ? 'Menyimpan...'
+                                  : (widget.editTransaction != null
+                                      ? 'Simpan Perubahan'
+                                      : 'Simpan Transaksi'),
                             ),
                           ),
                         ],

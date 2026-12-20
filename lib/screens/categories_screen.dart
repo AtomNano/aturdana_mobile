@@ -81,6 +81,37 @@ class _CategoriesScreenState extends State<CategoriesScreen>
     );
   }
 
+  Future<void> _openEdit(CategoryModel c) async {
+    final ctrl = TextEditingController(text: c.name);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Ubah Nama Kategori'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nama Kategori'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              if (ctrl.text.trim().isEmpty || c.id == null) return;
+              await FinanceService.instance
+                  .updateCategory(c.id!, ctrl.text.trim());
+              if (ctx.mounted) Navigator.pop(ctx);
+              await _load();
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildList(List<CategoryModel> list) {
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
@@ -97,15 +128,25 @@ class _CategoriesScreenState extends State<CategoriesScreen>
             ),
             title: Text(c.name,
                 style: const TextStyle(fontWeight: FontWeight.w700)),
-            trailing: IconButton(
-              icon: const Icon(Icons.delete_outline,
-                  size: 20, color: AppColors.textMuted),
-              onPressed: () async {
-                if (c.id != null) {
-                  await FinanceService.instance.deleteCategory(c.id!);
-                  await _load();
-                }
-              },
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.edit_outlined, size: 19),
+                  tooltip: 'Ubah Nama',
+                  onPressed: () => _openEdit(c),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline,
+                      size: 20, color: AppColors.textMuted),
+                  onPressed: () async {
+                    if (c.id != null) {
+                      await FinanceService.instance.deleteCategory(c.id!);
+                      await _load();
+                    }
+                  },
+                ),
+              ],
             ),
           ),
         );

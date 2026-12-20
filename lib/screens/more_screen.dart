@@ -216,6 +216,108 @@ class _MoreScreenState extends State<MoreScreen> {
     }
   }
 
+  Future<void> _editProfileName() async {
+    final ctrl = TextEditingController(text: _userName);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Ubah Nama Profil Lokal'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Nama Anda'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              if (ctrl.text.trim().isEmpty) return;
+              await LocalAuthService.saveProfile(name: ctrl.text.trim());
+              if (ctx.mounted) Navigator.pop(ctx);
+              await _loadProfile();
+              widget.onDataChanged();
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmResetData() async {
+    final step1 = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset Seluruh Data Lokal?'),
+        content: const Text(
+          'Semua dompet, transaksi, budget, target, dan hutang/piutang di HP ini akan dihapus bersih.\n\nDisarankan klik "Ekspor Backup JSON" terlebih dahulu sebelum mereset.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.expense),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Lanjut Reset'),
+          ),
+        ],
+      ),
+    );
+    if (step1 != true || !mounted) return;
+
+    final confirmCtrl = TextEditingController();
+    final step2 = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Konfirmasi Akhir'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Ketik RESET untuk menghapus seluruh data lokal:'),
+            const SizedBox(height: 10),
+            TextField(
+              controller: confirmCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(hintText: 'RESET'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.expense),
+            onPressed: () {
+              if (confirmCtrl.text.trim().toUpperCase() == 'RESET') {
+                Navigator.pop(ctx, true);
+              }
+            },
+            child: const Text('Hapus Semua Data'),
+          ),
+        ],
+      ),
+    );
+    if (step2 == true) {
+      await FinanceService.instance.resetAllData();
+      widget.onDataChanged();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('Seluruh data lokal berhasil direset bersih.')),
+        );
+      }
+    }
+  }
+
   Future<void> _togglePin(bool enable) async {
     if (!enable) {
       await LocalAuthService.disablePin();
@@ -285,7 +387,9 @@ class _MoreScreenState extends State<MoreScreen> {
               _userName,
               style: const TextStyle(fontWeight: FontWeight.w800),
             ),
-            subtitle: const Text('Akun Lokal HP · 100% Offline-First'),
+            subtitle: const Text('Akun Lokal HP · Ketuk untuk ubah nama'),
+            trailing: const Icon(Icons.edit_outlined, size: 18),
+            onTap: _editProfileName,
           ),
         ),
         const SizedBox(height: 16),
@@ -462,6 +566,18 @@ class _MoreScreenState extends State<MoreScreen> {
                 ),
                 trailing: const Icon(Icons.edit_outlined, size: 18),
                 onTap: _editUpdateSource,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.delete_forever_outlined,
+                    color: AppColors.expense),
+                title: const Text(
+                  'Reset Data Lokal',
+                  style: TextStyle(color: AppColors.expense),
+                ),
+                subtitle: const Text('Hapus semua data lokal (konfirmasi 2 tahap)'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _confirmResetData,
               ),
             ],
           ),

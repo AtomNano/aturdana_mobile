@@ -23,7 +23,8 @@ class _RecurringScreenState extends State<RecurringScreen> {
   }
 
   Future<void> _load() async {
-    final list = await FinanceService.instance.getRecurringItems();
+    final list = await FinanceService.instance
+        .getRecurringItems(includeInactive: true);
     if (mounted) {
       setState(() {
         _items = list;
@@ -32,10 +33,10 @@ class _RecurringScreenState extends State<RecurringScreen> {
     }
   }
 
-  Future<void> _openCreate() async {
+  Future<void> _openCreate({RecurringItemModel? edit}) async {
     final accounts = await FinanceService.instance.getAccounts();
     final categories =
-        await FinanceService.instance.getCategories(type: 'expense');
+        await FinanceService.instance.getCategories(type: edit?.type ?? 'expense');
     if (!mounted || accounts.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -46,12 +47,18 @@ class _RecurringScreenState extends State<RecurringScreen> {
     }
 
     final formKey = GlobalKey<FormState>();
-    final titleCtrl = TextEditingController();
-    final amountCtrl = TextEditingController();
-    int accountId = accounts.first.id!;
-    int? categoryId = categories.isNotEmpty ? categories.first.id : null;
-    int dayOfMonth = DateTime.now().day.clamp(1, 28);
-    String type = 'expense';
+    final titleCtrl = TextEditingController(text: edit?.title ?? '');
+    final amountCtrl = TextEditingController(
+      text: edit != null
+          ? RupiahFormatter.format(edit.amount, withPrefix: false)
+          : '',
+    );
+    int accountId = edit?.accountId ?? accounts.first.id!;
+    int? categoryId =
+        edit?.categoryId ?? (categories.isNotEmpty ? categories.first.id : null);
+    int dayOfMonth = edit?.dayOfMonth ?? DateTime.now().day.clamp(1, 28);
+    String type = edit?.type ?? 'expense';
+    bool isActive = edit?.isActive ?? true;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -74,10 +81,12 @@ class _RecurringScreenState extends State<RecurringScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Tambah Jadwal Rutin Bulanan',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                    Text(
+                      edit == null
+                          ? 'Tambah Jadwal Rutin Bulanan'
+                          : 'Ubah Jadwal Rutin',
+                      style: const TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 14),
                     TextFormField(
@@ -168,18 +177,33 @@ class _RecurringScreenState extends State<RecurringScreen> {
                     ElevatedButton(
                       onPressed: () async {
                         if (!formKey.currentState!.validate()) return;
-                        await FinanceService.instance.createRecurringItem(
-                          title: titleCtrl.text.trim(),
-                          type: type,
-                          amount: RupiahFormatter.parseInt(amountCtrl.text),
-                          accountId: accountId,
-                          categoryId: categoryId,
-                          dayOfMonth: dayOfMonth,
-                        );
+                        if (edit != null && edit.id != null) {
+                          await FinanceService.instance.updateRecurringItem(
+                            id: edit.id!,
+                            title: titleCtrl.text.trim(),
+                            type: type,
+                            amount: RupiahFormatter.parseInt(amountCtrl.text),
+                            accountId: accountId,
+                            categoryId: categoryId,
+                            dayOfMonth: dayOfMonth,
+                            isActive: isActive,
+                          );
+                        } else {
+                          await FinanceService.instance.createRecurringItem(
+                            title: titleCtrl.text.trim(),
+                            type: type,
+                            amount: RupiahFormatter.parseInt(amountCtrl.text),
+                            accountId: accountId,
+                            categoryId: categoryId,
+                            dayOfMonth: dayOfMonth,
+                          );
+                        }
                         if (ctx.mounted) Navigator.pop(ctx);
                         await _load();
                       },
-                      child: const Text('Simpan Jadwal Rutin'),
+                      child: Text(edit == null
+                          ? 'Simpan Jadwal Rutin'
+                          : 'Simpan Perubahan'),
                     ),
                   ],
                 ),
@@ -259,10 +283,10 @@ class _RecurringScreenState extends State<RecurringScreen> {
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (!done)
+                              if (!done && r.isActive)
                                 ElevatedButton(
                                   style: ElevatedButton.styleFrom(
-                                    minimumSize: const Size(66, 36),
+                                    minimumSize: const Size(62, 34),
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 10),
                                   ),
@@ -275,8 +299,33 @@ class _RecurringScreenState extends State<RecurringScreen> {
                                       style: TextStyle(fontSize: 12)),
                                 ),
                               IconButton(
+                                icon: Icon(
+                                  r.isActive
+                                      ? Icons.pause_circle_outline_rounded
+                                      : Icons.play_circle_outline_rounded,
+                                  size: 20,
+                                  color: r.isActive
+                                      ? AppColors.warning
+                                      : AppColors.income,
+                                ),
+                                tooltip: r.isActive ? 'Jeda' : 'Aktifkan',
+                                onPressed: () async {
+                                  if (r.id != null) {
+                                    await FinanceService.instance
+                                        .toggleRecurringActive(
+                                            r.id!, !r.isActive);
+                                    await _load();
+                                  }
+                                },
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.edit_outlined, size: 19),
+                                tooltip: 'Edit',
+                                onPressed: () => _openCreate(edit: r),
+                              ),
+                              IconButton(
                                 icon: const Icon(Icons.delete_outline,
-                                    size: 20, color: AppColors.textMuted),
+                                    size: 19, color: AppColors.textMuted),
                                 onPressed: () async {
                                   if (r.id != null) {
                                     await FinanceService.instance

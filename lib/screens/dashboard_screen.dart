@@ -8,6 +8,7 @@ import '../utils/rupiah_formatter.dart';
 import '../widgets/finance_charts.dart';
 import '../widgets/formula_info_card.dart';
 import '../widgets/rupiah_input_field.dart';
+import 'account_detail_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   final String bookType;
@@ -48,6 +49,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _combineCustodial = false;
 
   DashboardSummary? _summary;
+  MomTrendInfo _mom = const MomTrendInfo();
   List<AccountModel> _accounts = [];
   List<TransactionModel> _recentTxs = [];
   List<RecurringItemModel> _dueRecurring = [];
@@ -99,11 +101,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
       month: _filterMonth,
       year: _filterYear,
     );
+    final mom = await FinanceService.instance.getMomComparison(
+      bookType: widget.bookType,
+      month: _filterMonth,
+      year: _filterYear,
+    );
 
     if (!mounted) return;
     setState(() {
       _userName = name;
       _summary = summary;
+      _mom = mom;
       _accounts = accounts;
       _recentTxs = txs;
       _dueRecurring = dueRec;
@@ -532,7 +540,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 10),
 
-          // KPI 2 & KPI 3: Uang Masuk & Uang Keluar (2 Kolom Sejajar)
+          // KPI 2 & KPI 3: Uang Masuk & Uang Keluar (2 Kolom Sejajar + Badge Tren MoM %)
           Row(
             children: [
               Expanded(
@@ -540,6 +548,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   icon: Icons.south_west_rounded,
                   iconColor: AppColors.income,
                   iconBg: AppColors.incomeBg,
+                  trendPct: _mom.incomeChangePct,
+                  isExpenseMetric: false,
                   label: 'UANG MASUK',
                   value: _fmt(s.monthIncome),
                   footerLeft: 'Pemasukan bulan ini',
@@ -551,6 +561,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   icon: Icons.north_east_rounded,
                   iconColor: AppColors.expense,
                   iconBg: AppColors.expenseBg,
+                  trendPct: _mom.expenseChangePct,
+                  isExpenseMetric: true,
                   label: 'UANG KELUAR',
                   value: _fmt(s.monthExpense),
                   footerLeft: 'Selisih',
@@ -855,7 +867,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                           ),
                           Text(
-                            'Ketuk dompet untuk Opname Cepat Berjejak',
+                            'Ketuk dompet untuk Detail Mutasi & Opname',
                             style: TextStyle(
                               fontSize: 11,
                               color: AppColors.mutedText(context),
@@ -973,7 +985,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(14),
-                        onTap: () => _openOpnameDialog(a),
+                        onTap: () async {
+                          if (a.id != null) {
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    AccountDetailScreen(accountId: a.id!),
+                              ),
+                            );
+                            widget.onRequestRefresh();
+                          }
+                        },
+                        onLongPress: () => _openOpnameDialog(a),
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
@@ -1293,6 +1317,8 @@ class _KpiMiniCard extends StatelessWidget {
   final IconData icon;
   final Color iconColor;
   final Color iconBg;
+  final double? trendPct;
+  final bool isExpenseMetric;
   final String label;
   final String value;
   final String footerLeft;
@@ -1303,6 +1329,8 @@ class _KpiMiniCard extends StatelessWidget {
     required this.icon,
     required this.iconColor,
     required this.iconBg,
+    this.trendPct,
+    this.isExpenseMetric = false,
     required this.label,
     required this.value,
     required this.footerLeft,
@@ -1312,6 +1340,17 @@ class _KpiMiniCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final pct = trendPct;
+    final bool isGoodTrend = pct == null
+        ? true
+        : (isExpenseMetric ? pct <= 0 : pct >= 0);
+    final trendColor = pct == null
+        ? AppColors.mutedText(context)
+        : (isGoodTrend ? AppColors.income : AppColors.expense);
+    final trendLabel = pct == null
+        ? 'Baru'
+        : '${pct >= 0 ? '+' : ''}${pct.round()}%';
+
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -1322,16 +1361,38 @@ class _KpiMiniCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: AppColors.isDark(context)
-                  ? iconColor.withValues(alpha: 0.15)
-                  : iconBg,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, size: 16, color: iconColor),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: AppColors.isDark(context)
+                      ? iconColor.withValues(alpha: 0.15)
+                      : iconBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 16, color: iconColor),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: pct == null
+                      ? AppColors.subtleBg(context)
+                      : trendColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Text(
+                  trendLabel,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: trendColor,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           Text(

@@ -51,6 +51,52 @@ class CategoryBreakdownItem {
   });
 }
 
+class MomTrendInfo {
+  final double? incomeChangePct; // null jika bulan lalu 0
+  final double? expenseChangePct;
+
+  const MomTrendInfo({
+    this.incomeChangePct,
+    this.expenseChangePct,
+  });
+}
+
+class AccountDetailStats {
+  final AccountModel account;
+  final int totalIn;
+  final int totalOut;
+  final List<CategoryBreakdownItem> expenseByCategory;
+  final List<CategoryBreakdownItem> incomeByCategory;
+  final List<TransactionModel> transactions;
+
+  const AccountDetailStats({
+    required this.account,
+    required this.totalIn,
+    required this.totalOut,
+    required this.expenseByCategory,
+    required this.incomeByCategory,
+    required this.transactions,
+  });
+
+  int get netMutation => totalIn - totalOut;
+}
+
+class LocalNotificationItem {
+  final String id;
+  final String title;
+  final String subtitle;
+  final String severity; // danger | warning | info
+  final String targetRoute; // recurring | budgets | debts
+
+  const LocalNotificationItem({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.severity,
+    required this.targetRoute,
+  });
+}
+
 class DashboardSummary {
   final int totalAssets; // Semua dompet aktif (kecuali custodial/exclude)
   final int totalUsableOperational; // Saldo siap pakai dompet operasional
@@ -299,6 +345,20 @@ class FinanceService {
     });
   }
 
+  Future<void> updateCategory(int id, String name) async {
+    final db = await _db;
+    await db.update(
+      'categories',
+      {
+        'name': name.trim(),
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
   Future<void> deleteCategory(int id) async {
     final db = await _db;
     await db.update(
@@ -355,6 +415,100 @@ class FinanceService {
         await recalculateAccountBalance(txn, toAccountId);
       }
       return id;
+    });
+  }
+
+  Future<void> updateTransaction({
+    required int id,
+    required int accountId,
+    int? toAccountId,
+    int? categoryId,
+    required String type,
+    required int amount,
+    int adminFee = 0,
+    String bookType = 'personal',
+    required String date,
+    String description = '',
+  }) async {
+    if (amount <= 0) {
+      throw ArgumentError('Nominal transaksi harus lebih dari Rp 0');
+    }
+    if (type == 'transfer' && (toAccountId == null || toAccountId == accountId)) {
+      throw ArgumentError('Dompet tujuan transfer harus berbeda dari dompet asal');
+    }
+
+    final db = await _db;
+    await db.transaction((txn) async {
+      final oldRows = await txn.query(
+        'transactions',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (oldRows.isEmpty) return;
+      final oldAccId = oldRows.first['account_id'] as int;
+      final oldToAccId = oldRows.first['to_account_id'] as int?;
+
+      await txn.update(
+        'transactions',
+        {
+          'account_id': accountId,
+          'to_account_id': type == 'transfer' ? toAccountId : null,
+          'category_id': type == 'transfer' ? null : categoryId,
+          'type': type,
+          'amount': amount,
+          'admin_fee': type == 'transfer' ? adminFee : 0,
+          'book_type': bookType,
+          'date': date,
+          'description': description.trim(),
+          'updated_at': _nowUtc(),
+          'is_dirty': 1,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+
+      final affected = <int>{
+        oldAccId,
+        accountId,
+        if (oldToAccId != null) oldToAccId,
+        if (type == 'transfer' && toAccountId != null) toAccountId,
+      };
+      for (final aid in affected) {
+        await recalculateAccountBalance(txn, aid);
+      }
+    });
+  }
+
+  Future<void> bulkDeleteTransactions(List<int> ids) async {
+    if (ids.isEmpty) return;
+    final db = await _db;
+    await db.transaction((txn) async {
+      final affected = <int>{};
+      final now = _nowUtc();
+      for (final id in ids) {
+        final rows = await txn.query(
+          'transactions',
+          columns: ['account_id', 'to_account_id'],
+          where: 'id = ? AND deleted_at IS NULL',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (rows.isEmpty) continue;
+        affected.add(rows.first['account_id'] as int);
+        final toId = rows.first['to_account_id'] as int?;
+        if (toId != null) affected.add(toId);
+
+        await txn.update(
+          'transactions',
+          {'deleted_at': now, 'updated_at': now, 'is_dirty': 1},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+      for (final aid in affected) {
+        await recalculateAccountBalance(txn, aid);
+      }
     });
   }
 
@@ -446,17 +600,63 @@ class FinanceService {
 
   // ======================== JADWAL RUTIN (RECURRING) ========================
 
-  Future<List<RecurringItemModel>> getRecurringItems() async {
+  Future<List<RecurringItemModel>> getRecurringItems({
+    bool includeInactive = false,
+  }) async {
     final db = await _db;
+    final activeClause = includeInactive ? '' : 'AND r.is_active = 1';
     final rows = await db.rawQuery('''
       SELECT r.*, a.name AS account_name, c.name AS category_name
       FROM recurring_items r
       LEFT JOIN accounts a ON a.id = r.account_id
       LEFT JOIN categories c ON c.id = r.category_id
-      WHERE r.deleted_at IS NULL AND r.is_active = 1
-      ORDER BY r.day_of_month ASC
+      WHERE r.deleted_at IS NULL $activeClause
+      ORDER BY r.is_active DESC, r.day_of_month ASC
     ''');
     return rows.map(RecurringItemModel.fromMap).toList();
+  }
+
+  Future<void> updateRecurringItem({
+    required int id,
+    required String title,
+    required String type,
+    required int amount,
+    required int accountId,
+    int? categoryId,
+    required int dayOfMonth,
+    required bool isActive,
+  }) async {
+    final db = await _db;
+    await db.update(
+      'recurring_items',
+      {
+        'title': title.trim(),
+        'type': type,
+        'amount': amount,
+        'account_id': accountId,
+        'category_id': categoryId,
+        'day_of_month': dayOfMonth.clamp(1, 28),
+        'is_active': isActive ? 1 : 0,
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> toggleRecurringActive(int id, bool isActive) async {
+    final db = await _db;
+    await db.update(
+      'recurring_items',
+      {
+        'is_active': isActive ? 1 : 0,
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 
   Future<List<RecurringItemModel>> getDueRecurringItems({DateTime? now}) async {
@@ -1118,6 +1318,192 @@ class FinanceService {
       ),
     );
     return file.writeAsString(buf.toString());
+  }
+
+  // ======================== DETAIL REKENING, MOM TREND & NOTIFIKASI ========================
+
+  Future<AccountDetailStats?> getAccountDetailStats(
+    int accountId, {
+    int? month,
+    int? year,
+  }) async {
+    final db = await _db;
+    final accRows = await db.query(
+      'accounts',
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [accountId],
+      limit: 1,
+    );
+    if (accRows.isEmpty) return null;
+    final acc = AccountModel.fromMap(accRows.first);
+
+    final txs = await getTransactions(
+      accountId: accountId,
+      month: month,
+      year: year,
+      limit: 1000,
+    );
+
+    int totalIn = 0;
+    int totalOut = 0;
+    final expMap = <String, int>{};
+    final incMap = <String, int>{};
+
+    for (final t in txs) {
+      if (t.type == 'income' && t.accountId == accountId) {
+        totalIn += t.amount;
+        final key = t.categoryName ?? 'Pemasukan';
+        incMap[key] = (incMap[key] ?? 0) + t.amount;
+      } else if (t.type == 'expense' && t.accountId == accountId) {
+        totalOut += t.amount;
+        final key = t.categoryName ?? 'Pengeluaran';
+        expMap[key] = (expMap[key] ?? 0) + t.amount;
+      } else if (t.type == 'transfer') {
+        if (t.accountId == accountId) {
+          final outAmt = t.amount + t.adminFee;
+          totalOut += outAmt;
+          final key = 'Transfer ke ${t.toAccountName ?? 'Dompet Lain'}';
+          expMap[key] = (expMap[key] ?? 0) + outAmt;
+        }
+        if (t.toAccountId == accountId) {
+          totalIn += t.amount;
+          final key = 'Transfer dari ${t.accountName ?? 'Dompet Lain'}';
+          incMap[key] = (incMap[key] ?? 0) + t.amount;
+        }
+      }
+    }
+
+    List<CategoryBreakdownItem> toList(Map<String, int> m, int grand) {
+      if (grand <= 0) return [];
+      final entries = m.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      return entries
+          .map((e) => CategoryBreakdownItem(
+                categoryName: e.key,
+                totalAmount: e.value,
+                percentage: (e.value / grand) * 100,
+              ))
+          .toList();
+    }
+
+    return AccountDetailStats(
+      account: acc,
+      totalIn: totalIn,
+      totalOut: totalOut,
+      expenseByCategory: toList(expMap, totalOut),
+      incomeByCategory: toList(incMap, totalIn),
+      transactions: txs,
+    );
+  }
+
+  Future<MomTrendInfo> getMomComparison({
+    required String bookType,
+    required int month,
+    required int year,
+  }) async {
+    final cur = await getDashboardSummary(
+      bookType: bookType,
+      referenceDate: DateTime(year, month, 1),
+    );
+    final prevDate = DateTime(year, month - 1, 1);
+    final prev = await getDashboardSummary(
+      bookType: bookType,
+      referenceDate: prevDate,
+    );
+
+    final incPct = prev.monthIncome > 0
+        ? ((cur.monthIncome - prev.monthIncome) / prev.monthIncome) * 100
+        : null;
+    final expPct = prev.monthExpense > 0
+        ? ((cur.monthExpense - prev.monthExpense) / prev.monthExpense) * 100
+        : null;
+
+    return MomTrendInfo(
+      incomeChangePct: incPct,
+      expenseChangePct: expPct,
+    );
+  }
+
+  Future<List<LocalNotificationItem>> getLocalNotifications() async {
+    final items = <LocalNotificationItem>[];
+    final now = DateTime.now();
+
+    // 1. Pengingat Jadwal Rutin H-3 / Terlambat
+    final dueRec = await getDueRecurringItems(now: now);
+    for (final r in dueRec) {
+      final d = r.daysUntilDue(now);
+      items.add(LocalNotificationItem(
+        id: 'rec_${r.id}',
+        title: 'Jadwal Rutin: ${r.title}',
+        subtitle: d < 0
+            ? 'Terlambat ${d.abs()} hari · Nominal Rp ${r.amount}'
+            : (d == 0
+                ? 'Jatuh tempo hari ini · Nominal Rp ${r.amount}'
+                : 'Jatuh tempo H-$d · Nominal Rp ${r.amount}'),
+        severity: d <= 0 ? 'danger' : 'warning',
+        targetRoute: 'recurring',
+      ));
+    }
+
+    // 2. Budget >= 80% atau Overbudget
+    final budgets = await getBudgets(month: now.month, year: now.year);
+    for (final b in budgets) {
+      if (b.remainingAmount < 0) {
+        items.add(LocalNotificationItem(
+          id: 'bgt_${b.id}',
+          title: 'Budget ${b.categoryName} Melebihi Batas',
+          subtitle: 'Lebih Rp ${b.remainingAmount.abs()} dari limit bulanan',
+          severity: 'danger',
+          targetRoute: 'budgets',
+        ));
+      } else if (b.usageRatio >= 0.8) {
+        items.add(LocalNotificationItem(
+          id: 'bgt_${b.id}',
+          title: 'Budget ${b.categoryName} Hampir Habis (${(b.usageRatio * 100).round()}%)',
+          subtitle: 'Sisa jatah bulan ini tinggal Rp ${b.remainingAmount}',
+          severity: 'warning',
+          targetRoute: 'budgets',
+        ));
+      }
+    }
+
+    // 3. Hutang / Piutang aktif belum lunas
+    final debts = await getDebtsOrReceivables('debt');
+    final activeDebts = debts.where((d) => d.status != 'paid').toList();
+    if (activeDebts.isNotEmpty) {
+      final tot = activeDebts.fold<int>(0, (s, d) => s + d.remainingAmount);
+      items.add(LocalNotificationItem(
+        id: 'debt_summary',
+        title: '${activeDebts.length} Hutang Aktif Belum Lunas',
+        subtitle: 'Total sisa kewajiban Rp $tot',
+        severity: 'info',
+        targetRoute: 'debts',
+      ));
+    }
+
+    return items;
+  }
+
+  Future<void> resetAllData() async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.execute('PRAGMA foreign_keys = OFF');
+      for (final t in [
+        'recurring_items',
+        'target_transactions',
+        'transactions',
+        'budget_pockets',
+        'targets',
+        'debts',
+        'receivables',
+        'categories',
+        'accounts',
+      ]) {
+        await txn.delete(t);
+      }
+      await txn.execute('PRAGMA foreign_keys = ON');
+    });
+    await DatabaseHelper.seedDefaultCategories(db);
   }
 
   // ======================== BACKUP & RESTORE JSON LOKAL ========================

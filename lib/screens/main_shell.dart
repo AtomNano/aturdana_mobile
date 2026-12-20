@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../data/services/app_updater_service.dart';
+import '../data/services/finance_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/aturdana_drawer.dart';
 import '../widgets/transaction_sheet.dart';
@@ -30,11 +31,20 @@ class _MainShellState extends State<MainShell> {
   int _tabIndex = 0;
   String _bookType = 'all'; // all, personal, business, custodial
   int _refreshToken = 0;
+  List<LocalNotificationItem> _notifications = [];
 
   @override
   void initState() {
     super.initState();
+    _loadNotifications();
     _silentCheckUpdate();
+  }
+
+  Future<void> _loadNotifications() async {
+    try {
+      final list = await FinanceService.instance.getLocalNotifications();
+      if (mounted) setState(() => _notifications = list);
+    } catch (_) {}
   }
 
   Future<void> _silentCheckUpdate() async {
@@ -51,6 +61,117 @@ class _MainShellState extends State<MainShell> {
 
   void _triggerRefresh() {
     setState(() => _refreshToken++);
+    _loadNotifications();
+  }
+
+  void _openNotificationsSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+        decoration: BoxDecoration(
+          color: AppColors.cardBg(ctx),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.cardBorder(ctx),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Icon(Icons.notifications_rounded,
+                    color: AppColors.primary, size: 20),
+                const SizedBox(width: 8),
+                Text(
+                  'Notifikasi (${_notifications.length})',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_notifications.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 20),
+                child: Center(
+                  child: Text(
+                    'Semua aman! Tidak ada tagihan mendesak atau budget melewati batas.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppColors.mutedText(ctx),
+                    ),
+                  ),
+                ),
+              )
+            else
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: _notifications.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (_, i) {
+                    final n = _notifications[i];
+                    final color = n.severity == 'danger'
+                        ? AppColors.expense
+                        : (n.severity == 'warning'
+                            ? AppColors.warning
+                            : AppColors.transfer);
+                    return ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: color.withValues(alpha: 0.3)),
+                      ),
+                      tileColor: color.withValues(alpha: 0.08),
+                      leading: Icon(
+                        n.severity == 'danger'
+                            ? Icons.warning_rounded
+                            : Icons.notifications_active_outlined,
+                        color: color,
+                      ),
+                      title: Text(
+                        n.title,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        n.subtitle,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        if (n.targetRoute == 'recurring') {
+                          _pushPage(const RecurringScreen());
+                        } else if (n.targetRoute == 'budgets') {
+                          setState(() => _tabIndex = 2);
+                        } else if (n.targetRoute == 'debts') {
+                          _pushPage(const DebtsScreen());
+                        }
+                      },
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _openQuickAdd({String initialType = 'expense', bool atmPreset = false}) async {
@@ -210,6 +331,46 @@ class _MainShellState extends State<MainShell> {
             color: isDark ? Colors.amber : AppColors.textMuted,
             tooltip: 'Ganti Tema Gelap / Terang',
             onTap: () => ThemeController.instance.toggle(),
+          ),
+          const SizedBox(width: 6),
+          // Lonceng Notifikasi Lokal persis header website
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              _HeaderIconBtn(
+                icon: Icons.notifications_rounded,
+                color: _notifications.isNotEmpty
+                    ? AppColors.primary
+                    : AppColors.mutedText(context),
+                tooltip: 'Notifikasi',
+                onTap: _openNotificationsSheet,
+              ),
+              if (_notifications.isNotEmpty)
+                Positioned(
+                  right: -2,
+                  top: -2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.expense,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _notifications.length > 9
+                          ? '9+'
+                          : '${_notifications.length}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(width: 12),
         ],

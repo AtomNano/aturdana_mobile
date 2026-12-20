@@ -4,6 +4,7 @@ import '../data/services/finance_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
 import '../widgets/rupiah_input_field.dart';
+import 'account_detail_screen.dart';
 
 class WalletsScreen extends StatefulWidget {
   const WalletsScreen({super.key});
@@ -531,6 +532,37 @@ class _WalletsScreenState extends State<WalletsScreen> {
                                   spacing: 8,
                                   runSpacing: 6,
                                   children: [
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(0, 34),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        foregroundColor: AppColors.transfer,
+                                        side: BorderSide(
+                                          color: AppColors.transfer
+                                              .withValues(alpha: 0.45),
+                                        ),
+                                      ),
+                                      onPressed: () async {
+                                        if (a.id != null) {
+                                          await Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  AccountDetailScreen(
+                                                      accountId: a.id!),
+                                            ),
+                                          );
+                                          await _load();
+                                        }
+                                      },
+                                      icon: const Icon(
+                                          Icons.receipt_long_rounded,
+                                          size: 15),
+                                      label: const Text('Mutasi',
+                                          style: TextStyle(fontSize: 11.5)),
+                                    ),
                                     OutlinedButton.icon(
                                       style: OutlinedButton.styleFrom(
                                         minimumSize: const Size(0, 34),
