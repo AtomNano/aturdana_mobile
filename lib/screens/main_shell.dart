@@ -11,6 +11,7 @@ import 'categories_screen.dart';
 import 'dashboard_screen.dart';
 import 'debts_screen.dart';
 import 'emergency_fund_screen.dart';
+import 'master_relations_screen.dart';
 import 'more_screen.dart';
 import 'plans_screen.dart';
 import 'recurring_screen.dart';
@@ -275,6 +276,7 @@ class _MainShellState extends State<MainShell> {
         onOpenDebts: () => _pushPage(const DebtsScreen()),
         onOpenReports: () => _pushPage(const ReportsScreen()),
         onOpenCategories: () => _pushPage(const CategoriesScreen()),
+        onOpenMasterRelations: () => _pushPage(const MasterRelationsScreen()),
       ),
       // Header Persis Website Mobile AturDana!
       appBar: AppBar(

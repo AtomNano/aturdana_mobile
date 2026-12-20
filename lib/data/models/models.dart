@@ -184,6 +184,7 @@ class BudgetPocketModel {
   final int month;
   final int year;
   final int limitAmount;
+  final int lockedAmount;
   final bool isLocked;
   final String updatedAt;
   final String? deletedAt;
@@ -197,6 +198,7 @@ class BudgetPocketModel {
     required this.month,
     required this.year,
     required this.limitAmount,
+    this.lockedAmount = 0,
     this.isLocked = false,
     required this.updatedAt,
     this.deletedAt,
@@ -216,6 +218,7 @@ class BudgetPocketModel {
       month: map['month'] as int,
       year: map['year'] as int,
       limitAmount: (map['limit_amount'] as num).round(),
+      lockedAmount: (map['locked_amount'] as num?)?.round() ?? 0,
       isLocked: ((map['is_locked'] as int?) ?? 0) == 1,
       updatedAt: map['updated_at'] as String,
       deletedAt: map['deleted_at'] as String?,
@@ -382,6 +385,76 @@ class RecurringItemModel {
       deletedAt: map['deleted_at'] as String?,
       accountName: map['account_name'] as String?,
       categoryName: map['category_name'] as String?,
+    );
+  }
+}
+
+class IncomeSourceModel {
+  final int? id;
+  final String syncUuid;
+  final String name;
+  final String description;
+  final String updatedAt;
+  final String? deletedAt;
+
+  const IncomeSourceModel({
+    this.id,
+    required this.syncUuid,
+    required this.name,
+    this.description = '',
+    required this.updatedAt,
+    this.deletedAt,
+  });
+
+  factory IncomeSourceModel.fromMap(Map<String, dynamic> map) {
+    return IncomeSourceModel(
+      id: map['id'] as int?,
+      syncUuid: map['sync_uuid'] as String,
+      name: map['name'] as String,
+      description: (map['description'] as String?) ?? '',
+      updatedAt: map['updated_at'] as String,
+      deletedAt: map['deleted_at'] as String?,
+    );
+  }
+}
+
+class PersonModel {
+  final int? id;
+  final String syncUuid;
+  final String name;
+  final String role; // client | vendor | personal
+  final String phone;
+  final String notes;
+  final String updatedAt;
+  final String? deletedAt;
+
+  const PersonModel({
+    this.id,
+    required this.syncUuid,
+    required this.name,
+    this.role = 'personal',
+    this.phone = '',
+    this.notes = '',
+    required this.updatedAt,
+    this.deletedAt,
+  });
+
+  String get roleLabel => switch (role) {
+        'client' => 'Klien',
+        'vendor' => 'Vendor',
+        _ => 'Personal',
+      };
+
+  factory PersonModel.fromMap(Map<String, dynamic> map) {
+    return PersonModel(
+      id: map['id'] as int?,
+      syncUuid: map['sync_uuid'] as String,
+      name: map['name'] as String,
+      role: (map['role'] as String?) ?? 'personal',
+      phone: (map['phone'] as String?) ?? '',
+      notes: (map['notes'] as String?) ?? '',
+      updatedAt: map['updated_at'] as String,
+      deletedAt: map['deleted_at'] as String?,
     );
   }
 }

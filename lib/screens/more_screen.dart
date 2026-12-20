@@ -12,6 +12,7 @@ import 'business_book_screen.dart';
 import 'categories_screen.dart';
 import 'debts_screen.dart';
 import 'emergency_fund_screen.dart';
+import 'master_relations_screen.dart';
 import 'plans_screen.dart';
 import 'recurring_screen.dart';
 import 'reports_screen.dart';
@@ -485,6 +486,15 @@ class _MoreScreenState extends State<MoreScreen> {
                 subtitle: const Text('Kelola kategori spesifik pengeluaran & pemasukan'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _push(const CategoriesScreen()),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.people_outline_rounded,
+                    color: AppColors.transfer),
+                title: const Text('Sumber Dana & Klien/Vendor'),
+                subtitle: const Text('Kelola sumber penghasilan & daftar relasi'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const MasterRelationsScreen()),
               ),
             ],
           ),

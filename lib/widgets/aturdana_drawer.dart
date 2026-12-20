@@ -14,6 +14,7 @@ class AturDanaDrawer extends StatefulWidget {
   final VoidCallback onOpenDebts;
   final VoidCallback onOpenReports;
   final VoidCallback onOpenCategories;
+  final VoidCallback onOpenMasterRelations;
 
   const AturDanaDrawer({
     super.key,
@@ -28,6 +29,7 @@ class AturDanaDrawer extends StatefulWidget {
     required this.onOpenDebts,
     required this.onOpenReports,
     required this.onOpenCategories,
+    required this.onOpenMasterRelations,
   });
 
   @override
@@ -143,6 +145,14 @@ class _AturDanaDrawerState extends State<AturDanaDrawer> {
                     onTap: () {
                       Navigator.pop(context);
                       widget.onOpenWallets();
+                    },
+                  ),
+                  _DrawerItem(
+                    icon: Icons.bolt_rounded,
+                    label: 'Sumber Dana & Relasi',
+                    onTap: () {
+                      Navigator.pop(context);
+                      widget.onOpenMasterRelations();
                     },
                   ),
                   _DrawerItem(

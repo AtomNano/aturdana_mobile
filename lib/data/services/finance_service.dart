@@ -842,6 +842,230 @@ class FinanceService {
     );
   }
 
+  /// Detektor pengeluaran pribadi bulan ini pada kategori yang belum punya pos budget.
+  Future<List<Map<String, dynamic>>> getUnbudgetedExpenses({
+    required int month,
+    required int year,
+  }) async {
+    final db = await _db;
+    final prefix = '$year-${month.toString().padLeft(2, '0')}';
+    final rows = await db.rawQuery('''
+      SELECT t.category_id, COALESCE(c.name, 'Lainnya') AS category_name,
+             COALESCE(SUM(t.amount), 0) AS total_spent,
+             COUNT(t.id) AS tx_count
+      FROM transactions t
+      LEFT JOIN categories c ON c.id = t.category_id
+      WHERE t.deleted_at IS NULL
+        AND t.type = 'expense'
+        AND t.book_type = 'personal'
+        AND t.date LIKE ?
+        AND t.category_id IS NOT NULL
+        AND t.category_id NOT IN (
+          SELECT category_id FROM budget_pockets
+          WHERE deleted_at IS NULL AND month = ? AND year = ?
+        )
+      GROUP BY t.category_id, c.name
+      ORDER BY total_spent DESC
+    ''', ['$prefix%', month, year]);
+    return rows.map((r) => Map<String, dynamic>.from(r)).toList();
+  }
+
+  /// Kunci / Lepas saldo virtual di pos budget.
+  Future<void> adjustBudgetLock({
+    required int budgetId,
+    required int newLockedAmount,
+  }) async {
+    final db = await _db;
+    final safe = newLockedAmount < 0 ? 0 : newLockedAmount;
+    await db.update(
+      'budget_pockets',
+      {
+        'locked_amount': safe,
+        'is_locked': safe > 0 ? 1 : 0,
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [budgetId],
+    );
+  }
+
+  /// Pindah jatah limit antar dua pos budget dalam 1 transaksi atomik.
+  Future<void> transferBudgetLimit({
+    required int fromBudgetId,
+    required int toBudgetId,
+    required int amount,
+  }) async {
+    if (amount <= 0 || fromBudgetId == toBudgetId) return;
+    final db = await _db;
+    await db.transaction((txn) async {
+      final fromRows = await txn.query('budget_pockets',
+          where: 'id = ?', whereArgs: [fromBudgetId], limit: 1);
+      final toRows = await txn.query('budget_pockets',
+          where: 'id = ?', whereArgs: [toBudgetId], limit: 1);
+      if (fromRows.isEmpty || toRows.isEmpty) return;
+
+      final fromLimit = (fromRows.first['limit_amount'] as num).round();
+      final toLimit = (toRows.first['limit_amount'] as num).round();
+      final moved = amount > fromLimit ? fromLimit : amount;
+      final now = _nowUtc();
+
+      await txn.update(
+        'budget_pockets',
+        {'limit_amount': fromLimit - moved, 'updated_at': now, 'is_dirty': 1},
+        where: 'id = ?',
+        whereArgs: [fromBudgetId],
+      );
+      await txn.update(
+        'budget_pockets',
+        {'limit_amount': toLimit + moved, 'updated_at': now, 'is_dirty': 1},
+        where: 'id = ?',
+        whereArgs: [toBudgetId],
+      );
+    });
+  }
+
+  /// Toggle 1-Klik Pemetaan Dompet Bisnis vs Pribadi
+  Future<void> toggleAccountBusinessBook(int accountId, bool isBusiness) async {
+    final db = await _db;
+    await db.update(
+      'accounts',
+      {
+        'book_type': isBusiness ? 'business' : 'personal',
+        'wallet_role': isBusiness ? 'business' : 'operational',
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [accountId],
+    );
+  }
+
+  /// Toggle 1-Klik Pindah Transaksi ke/dari Buku Bisnis
+  Future<void> toggleTransactionBusinessBook(int txId, bool isBusiness) async {
+    final db = await _db;
+    await db.update(
+      'transactions',
+      {
+        'book_type': isBusiness ? 'business' : 'personal',
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [txId],
+    );
+  }
+
+  // ======================== MASTER: SUMBER DANA & KLIEN/VENDOR ========================
+
+  Future<List<IncomeSourceModel>> getIncomeSources() async {
+    final db = await _db;
+    final rows = await db.query(
+      'income_sources',
+      where: 'deleted_at IS NULL',
+      orderBy: 'id DESC',
+    );
+    return rows.map(IncomeSourceModel.fromMap).toList();
+  }
+
+  Future<int> createIncomeSource(String name, {String description = ''}) async {
+    final db = await _db;
+    return db.insert('income_sources', {
+      'sync_uuid': _uuid.v4(),
+      'name': name.trim(),
+      'description': description.trim(),
+      'updated_at': _nowUtc(),
+      'is_dirty': 1,
+    });
+  }
+
+  Future<void> updateIncomeSource(int id, String name,
+      {String description = ''}) async {
+    final db = await _db;
+    await db.update(
+      'income_sources',
+      {
+        'name': name.trim(),
+        'description': description.trim(),
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> deleteIncomeSource(int id) async {
+    final db = await _db;
+    await db.update(
+      'income_sources',
+      {'deleted_at': _nowUtc(), 'updated_at': _nowUtc(), 'is_dirty': 1},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<List<PersonModel>> getPeople() async {
+    final db = await _db;
+    final rows = await db.query(
+      'people',
+      where: 'deleted_at IS NULL',
+      orderBy: 'id DESC',
+    );
+    return rows.map(PersonModel.fromMap).toList();
+  }
+
+  Future<int> createPerson({
+    required String name,
+    String role = 'personal',
+    String phone = '',
+    String notes = '',
+  }) async {
+    final db = await _db;
+    return db.insert('people', {
+      'sync_uuid': _uuid.v4(),
+      'name': name.trim(),
+      'role': role,
+      'phone': phone.trim(),
+      'notes': notes.trim(),
+      'updated_at': _nowUtc(),
+      'is_dirty': 1,
+    });
+  }
+
+  Future<void> updatePerson({
+    required int id,
+    required String name,
+    required String role,
+    String phone = '',
+    String notes = '',
+  }) async {
+    final db = await _db;
+    await db.update(
+      'people',
+      {
+        'name': name.trim(),
+        'role': role,
+        'phone': phone.trim(),
+        'notes': notes.trim(),
+        'updated_at': _nowUtc(),
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> deletePerson(int id) async {
+    final db = await _db;
+    await db.update(
+      'people',
+      {'deleted_at': _nowUtc(), 'updated_at': _nowUtc(), 'is_dirty': 1},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
   // ======================== TARGETS, PLANS & DANA DARURAT ========================
 
   Future<List<TargetModel>> getTargets({String? kind}) async {
@@ -1520,10 +1744,12 @@ class FinanceService {
       'debts',
       'receivables',
       'recurring_items',
+      'income_sources',
+      'people',
     ];
     final payload = <String, dynamic>{
       'app': 'AturDana Mobile',
-      'schema_version': 2,
+      'schema_version': 3,
       'exported_at': _nowUtc(),
       'checksum_total_balance': await getTotalSumBalance(),
       'tables': <String, dynamic>{},
@@ -1560,6 +1786,8 @@ class FinanceService {
     await db.transaction((txn) async {
       await txn.execute('PRAGMA foreign_keys = OFF');
       final order = [
+        'income_sources',
+        'people',
         'recurring_items',
         'target_transactions',
         'transactions',

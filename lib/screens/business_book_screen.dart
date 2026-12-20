@@ -19,9 +19,11 @@ class _BusinessBookScreenState extends State<BusinessBookScreen> {
   int _month = DateTime.now().month;
   int _year = DateTime.now().year;
 
-  DashboardSummary? _summary;
+  DashboardSummary? _bizSummary;
+  DashboardSummary? _personalSummary;
   List<MonthlyTrendPoint> _trend = [];
-  List<AccountModel> _bizAccounts = [];
+  List<CategoryBreakdownItem> _bizCatBreak = [];
+  List<AccountModel> _allAccounts = [];
   List<TransactionModel> _bizTxs = [];
   bool _loading = true;
 
@@ -34,15 +36,21 @@ class _BusinessBookScreenState extends State<BusinessBookScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     final ref = DateTime(_year, _month, 1);
-    final sum = await FinanceService.instance
+    final biz = await FinanceService.instance
         .getDashboardSummary(bookType: 'business', referenceDate: ref);
+    final personal = await FinanceService.instance
+        .getDashboardSummary(bookType: 'personal', referenceDate: ref);
     final trend = await FinanceService.instance.getMonthlyTrend(
       bookType: 'business',
       months: 6,
       referenceDate: ref,
     );
-    final accs =
-        await FinanceService.instance.getAccounts(bookType: 'business');
+    final catBreak = await FinanceService.instance.getExpenseByCategory(
+      bookType: 'business',
+      month: _month,
+      year: _year,
+    );
+    final allAccs = await FinanceService.instance.getAccounts();
     final txs = await FinanceService.instance.getTransactions(
       bookType: 'business',
       month: _month,
@@ -51,9 +59,11 @@ class _BusinessBookScreenState extends State<BusinessBookScreen> {
     );
     if (mounted) {
       setState(() {
-        _summary = sum;
+        _bizSummary = biz;
+        _personalSummary = personal;
         _trend = trend;
-        _bizAccounts = accs;
+        _bizCatBreak = catBreak;
+        _allAccounts = allAccs;
         _bizTxs = txs;
         _loading = false;
       });
@@ -77,7 +87,8 @@ class _BusinessBookScreenState extends State<BusinessBookScreen> {
   Widget build(BuildContext context) {
     final periodLabel =
         DateFormat('MMMM yyyy', 'id_ID').format(DateTime(_year, _month, 1));
-    final s = _summary;
+    final s = _bizSummary;
+    final p = _personalSummary;
     final profit = s == null ? 0 : s.monthIncome - s.monthExpense;
     final margin = (s != null && s.monthIncome > 0)
         ? ((profit / s.monthIncome) * 100).toStringAsFixed(1)
@@ -92,7 +103,7 @@ class _BusinessBookScreenState extends State<BusinessBookScreen> {
         icon: const Icon(Icons.add),
         label: const Text('Transaksi Bisnis'),
       ),
-      body: _loading || s == null
+      body: _loading || s == null || p == null
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               color: AppColors.business,
@@ -148,63 +159,120 @@ class _BusinessBookScreenState extends State<BusinessBookScreen> {
                     title: 'Laba Bersih Bisnis · $periodLabel (Margin $margin%)',
                     valueText: RupiahFormatter.format(profit),
                     formulaText:
-                        'Omset (${RupiahFormatter.format(s.monthIncome)}) − Biaya Operasional (${RupiahFormatter.format(s.monthExpense)}). Hanya menghitung transaksi yang ditandai manual ke Buku Bisnis.',
+                        'Omset (${RupiahFormatter.format(s.monthIncome)}) − Biaya Operasional (${RupiahFormatter.format(s.monthExpense)}).',
                     accentColor:
                         profit >= 0 ? AppColors.income : AppColors.expense,
                     icon: Icons.business_center_rounded,
                   ),
+                  const SizedBox(height: 12),
+
+                  // KOMPARASI BUKU KAS BULAN INI (PRIBADI VS BISNIS)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Komparasi Buku Kas · $periodLabel',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.titleText(context),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _CompareTile(
+                                  title: '👤 Pribadi',
+                                  income: p.monthIncome,
+                                  expense: p.monthExpense,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _CompareTile(
+                                  title: '💼 Bisnis',
+                                  income: s.monthIncome,
+                                  expense: s.monthExpense,
+                                  color: AppColors.business,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 14),
+
                   MonthlyTrendBarChart(
                     title: 'Grafik Omset vs Biaya Bisnis (6 Bulan)',
-                    subtitle: 'Performa bisnis hingga $periodLabel',
+                    subtitle: 'Performa usaha hingga $periodLabel',
                     points: _trend,
                     incomeLabel: 'Omset',
                     expenseLabel: 'Biaya',
                   ),
+                  const SizedBox(height: 14),
+
+                  // GRAFIK DONUT POS KATEGORI USAHA BULAN INI
+                  ExpenseDonutChart(
+                    title: 'Pos Kategori Biaya Usaha',
+                    subtitle: 'Distribusi biaya operasional $periodLabel',
+                    items: _bizCatBreak,
+                  ),
                   const SizedBox(height: 16),
+
+                  // PEMETAAN DOMPET BISNIS VS PRIBADI (TOGGLE 1-KLIK)
                   Text(
-                    'Dompet Khusus Bisnis (${_bizAccounts.length})',
+                    'Pemetaan Dompet Bisnis vs Pribadi (1-Klik)',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
                       color: AppColors.titleText(context),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  if (_bizAccounts.isEmpty)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Text(
-                          'Belum ada dompet yang ditandai sebagai Buku Bisnis. Anda bisa mengaturnya di menu Dompet & Rekening.',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: AppColors.mutedText(context),
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    ..._bizAccounts.map((a) => Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Card(
-                            child: ListTile(
-                              title: Text(a.name,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700)),
-                              trailing: Text(
-                                RupiahFormatter.format(a.balance),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.income,
+                  const SizedBox(height: 6),
+                  Card(
+                    child: Column(
+                      children: _allAccounts.isEmpty
+                          ? [
+                              const ListTile(
+                                title: Text('Belum ada dompet.'),
+                              )
+                            ]
+                          : _allAccounts.map((a) {
+                              final isBiz = a.bookType == 'business';
+                              return SwitchListTile.adaptive(
+                                dense: true,
+                                title: Text(a.name,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13.5)),
+                                subtitle: Text(
+                                  '${RupiahFormatter.format(a.balance)} · ${isBiz ? 'Buku Bisnis' : 'Buku Pribadi'}',
+                                  style: const TextStyle(fontSize: 11.5),
                                 ),
-                              ),
-                            ),
-                          ),
-                        )),
-                  const SizedBox(height: 14),
+                                value: isBiz,
+                                activeTrackColor: AppColors.business,
+                                onChanged: (val) async {
+                                  if (a.id != null) {
+                                    await FinanceService.instance
+                                        .toggleAccountBusinessBook(a.id!, val);
+                                    await _load();
+                                  }
+                                },
+                              );
+                            }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
                   Text(
-                    'Arus Kas Bisnis · $periodLabel (${_bizTxs.length})',
+                    'Jurnal Transaksi Buku Bisnis · $periodLabel (${_bizTxs.length})',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
@@ -237,13 +305,32 @@ class _BusinessBookScreenState extends State<BusinessBookScreen> {
                                     fontWeight: FontWeight.w700)),
                             subtitle: Text(
                                 '${t.date} · ${t.accountName ?? ''}${t.description.isNotEmpty ? ' · ${t.description}' : ''}'),
-                            trailing: Text(
-                              '${isInc ? '+' : '-'}${RupiahFormatter.format(t.amount)}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                color:
-                                    isInc ? AppColors.income : AppColors.expense,
-                              ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${isInc ? '+' : '-'}${RupiahFormatter.format(t.amount)}',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: isInc
+                                        ? AppColors.income
+                                        : AppColors.expense,
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.undo_rounded,
+                                      size: 18, color: AppColors.textMuted),
+                                  tooltip: 'Pindahkan ke Buku Pribadi',
+                                  onPressed: () async {
+                                    if (t.id != null) {
+                                      await FinanceService.instance
+                                          .toggleTransactionBusinessBook(
+                                              t.id!, false);
+                                      await _load();
+                                    }
+                                  },
+                                ),
+                              ],
                             ),
                           );
                         }).toList(),
@@ -252,6 +339,51 @@ class _BusinessBookScreenState extends State<BusinessBookScreen> {
                 ],
               ),
             ),
+    );
+  }
+}
+
+class _CompareTile extends StatelessWidget {
+  final String title;
+  final int income;
+  final int expense;
+  final Color color;
+
+  const _CompareTile({
+    required this.title,
+    required this.income,
+    required this.expense,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.subtleBg(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title,
+              style: TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w800, color: color)),
+          const SizedBox(height: 6),
+          Text('Masuk: ${RupiahFormatter.format(income)}',
+              style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.income)),
+          Text('Keluar: ${RupiahFormatter.format(expense)}',
+              style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.expense)),
+        ],
+      ),
     );
   }
 }

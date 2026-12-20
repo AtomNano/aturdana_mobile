@@ -30,7 +30,7 @@ class DatabaseHelper {
     final fullPath = p.join(dbPath, 'aturdana_local_v1.db');
     return openDatabase(
       fullPath,
-      version: 2,
+      version: 3,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -42,8 +42,47 @@ class DatabaseHelper {
         if (oldVersion < 2) {
           await _createRecurringTable(db);
         }
+        if (oldVersion < 3) {
+          await _upgradeToV3(db);
+        }
       },
     );
+  }
+
+  static Future<void> _upgradeToV3(Database db) async {
+    try {
+      await db.execute(
+        'ALTER TABLE budget_pockets ADD COLUMN locked_amount INTEGER NOT NULL DEFAULT 0',
+      );
+    } catch (_) {}
+    await _createMasterRelationTables(db);
+  }
+
+  static Future<void> _createMasterRelationTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS income_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sync_uuid TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        is_dirty INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS people (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sync_uuid TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'personal',
+        phone TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        is_dirty INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
   }
 
   static Future<void> _createRecurringTable(Database db) async {
@@ -134,6 +173,7 @@ class DatabaseHelper {
         month INTEGER NOT NULL,
         year INTEGER NOT NULL,
         limit_amount INTEGER NOT NULL,
+        locked_amount INTEGER NOT NULL DEFAULT 0,
         is_locked INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL,
         deleted_at TEXT,
@@ -207,6 +247,7 @@ class DatabaseHelper {
     ''');
 
     await _createRecurringTable(db);
+    await _createMasterRelationTables(db);
 
     await db.execute(
       'CREATE INDEX idx_tx_date ON transactions(date DESC, id DESC)',
