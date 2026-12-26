@@ -5,6 +5,7 @@ import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
 import '../widgets/rupiah_input_field.dart';
 import 'account_detail_screen.dart';
+import 'statement_reconcile_screen.dart';
 
 class WalletsScreen extends StatefulWidget {
   const WalletsScreen({super.key});
@@ -401,7 +402,32 @@ class _WalletsScreenState extends State<WalletsScreen> {
         .fold<int>(0, (s, a) => s + a.balance);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Dompet & Rekening')),
+      appBar: AppBar(
+        title: const Text('Dompet & Rekening'),
+        actions: [
+          TextButton.icon(
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const StatementReconcileScreen(),
+                ),
+              );
+              _load();
+            },
+            icon: const Icon(Icons.picture_as_pdf_rounded,
+                size: 18, color: AppColors.primary),
+            label: const Text(
+              'PDF / CSV',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: AppColors.primary,
+              ),
+            ),
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openWalletForm(),
         backgroundColor: AppColors.primary,

@@ -1,0 +1,763 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import '../data/models/models.dart';
+import '../data/services/finance_service.dart';
+import '../data/services/statement_parser_service.dart';
+import '../theme/app_theme.dart';
+import '../utils/rupiah_formatter.dart';
+
+class StatementReconcileScreen extends StatefulWidget {
+  final int? initialAccountId;
+
+  const StatementReconcileScreen({super.key, this.initialAccountId});
+
+  @override
+  State<StatementReconcileScreen> createState() =>
+      _StatementReconcileScreenState();
+}
+
+class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
+  List<AccountModel> _accounts = [];
+  List<CategoryModel> _expenseCats = [];
+  List<CategoryModel> _incomeCats = [];
+
+  int? _selectedAccountId;
+  int? _defaultExpenseCatId;
+  int? _defaultIncomeCatId;
+
+  String? _fileName;
+  ParsedStatementResult? _parsed;
+  String _rowFilter = 'all'; // all | new | duplicate
+  bool _loading = true;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMaster();
+  }
+
+  Future<void> _loadMaster() async {
+    setState(() => _loading = true);
+    final accounts = await FinanceService.instance.getAccounts();
+    final expCats = await FinanceService.instance.getCategories(type: 'expense');
+    final incCats = await FinanceService.instance.getCategories(type: 'income');
+    if (!mounted) return;
+    setState(() {
+      _accounts = accounts;
+      _expenseCats = expCats;
+      _incomeCats = incCats;
+      _selectedAccountId = widget.initialAccountId ??
+          (accounts.isNotEmpty ? accounts.first.id : null);
+      _defaultExpenseCatId = expCats.isNotEmpty ? expCats.first.id : null;
+      _defaultIncomeCatId = incCats.isNotEmpty ? incCats.first.id : null;
+      _loading = false;
+    });
+  }
+
+  AccountModel? get _selectedAccount {
+    if (_selectedAccountId == null) return null;
+    for (final a in _accounts) {
+      if (a.id == _selectedAccountId) return a;
+    }
+    return null;
+  }
+
+  Future<void> _pickAndParseFile() async {
+    if (_selectedAccount == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Pilih dompet target terlebih dahulu.')),
+      );
+      return;
+    }
+
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf', 'csv'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+
+    final file = picked.files.first;
+    setState(() => _busy = true);
+    try {
+      Uint8List bytes;
+      if (file.bytes != null) {
+        bytes = file.bytes!;
+      } else if (file.path != null) {
+        bytes = await File(file.path!).readAsBytes();
+      } else {
+        throw Exception('Tidak dapat membaca isi file yang dipilih.');
+      }
+
+      final ext = (file.extension ?? '').toLowerCase();
+      ParsedStatementResult result;
+
+      if (ext == 'pdf') {
+        try {
+          result = StatementParserService.parsePdfBytes(bytes);
+        } on PdfPasswordRequiredException {
+          if (!mounted) return;
+          final pwd = await _askPdfPasswordDialog();
+          if (pwd == null) {
+            setState(() => _busy = false);
+            return;
+          }
+          result = StatementParserService.parsePdfBytes(bytes, password: pwd);
+        }
+      } else {
+        final text = utf8.decode(bytes, allowMalformed: true);
+        result = StatementParserService.parseCsvText(text);
+      }
+
+      // Cocokkan dengan transaksi eksisting pada dompet terpilih agar anti-duplikat!
+      await _rematchDuplicates(result);
+
+      if (!mounted) return;
+      setState(() {
+        _fileName = file.name;
+        _parsed = result;
+        _rowFilter = 'all';
+      });
+
+      if (result.rows.isEmpty && result.closingBalance == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Tidak ditemukan tabel mutasi di file ini. Pastikan file adalah e-Statement PDF asli (bukan hasil scan gambar) atau file CSV.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Gagal membaca file: ${e.toString().replaceFirst('Exception: ', '')}',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _rematchDuplicates(ParsedStatementResult result) async {
+    final accId = _selectedAccountId;
+    if (accId == null) return;
+    final existing = await FinanceService.instance.getTransactions(
+      accountId: accId,
+      limit: 5000,
+    );
+    StatementParserService.markExistingDuplicates(result.rows, existing);
+  }
+
+  Future<String?> _askPdfPasswordDialog() async {
+    final ctrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('PDF Terkunci Password'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Masukkan password PDF e-Statement bank Anda (biasanya DDMMYYYY tanggal lahir):',
+              style: TextStyle(fontSize: 12.5),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Password PDF',
+                prefixIcon: Icon(Icons.lock_outline_rounded),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: const Text('Buka PDF'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _opnameToClosingBalance() async {
+    final acc = _selectedAccount;
+    final closing = _parsed?.closingBalance;
+    if (acc == null || closing == null) return;
+
+    final diff = closing - acc.balance;
+    if (diff == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Saldo dompet sudah 100% cocok dengan PDF/CSV ✓')),
+      );
+      return;
+    }
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Opname ke Saldo Akhir e-Statement?'),
+        content: Text(
+          'Dompet: ${acc.name}\n'
+          'Saldo Aplikasi: ${RupiahFormatter.format(acc.balance)}\n'
+          'Saldo Akhir ${_parsed!.bankLabel}: ${RupiahFormatter.format(closing)}\n'
+          'Selisih: ${diff >= 0 ? '+' : '-'}${RupiahFormatter.format(diff.abs())}\n\n'
+          'Selisih akan dicatat sebagai transaksi Penyesuaian Opname agar riwayat tetap berjejak.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Ya, Sesuaikan Saldo'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    setState(() => _busy = true);
+    try {
+      await FinanceService.instance.opnameAccountBalance(
+        account: acc,
+        actualPhysicalBalance: closing,
+        note: 'Opname e-Statement ${_parsed!.bankLabel} (${_fileName ?? ''})',
+      );
+      await _loadMaster();
+      if (_parsed != null) await _rematchDuplicates(_parsed!);
+      if (!mounted) return;
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Saldo ${acc.name} berhasil disesuaikan ke ${RupiahFormatter.format(closing)} ✓',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importSelectedRows() async {
+    final acc = _selectedAccount;
+    final parsed = _parsed;
+    if (acc == null || parsed == null) return;
+
+    final selectedRows = parsed.rows.where((r) => r.selected).toList();
+    if (selectedRows.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Centang minimal 1 mutasi untuk diimpor.')),
+      );
+      return;
+    }
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Impor ${selectedRows.length} Mutasi?'),
+        content: Text(
+          'Sebanyak ${selectedRows.length} transaksi terpilih akan ditambahkan ke dompet ${acc.name} dan otomatis memperbarui saldo dompet secara ACID.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Impor Sekarang'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    setState(() => _busy = true);
+    try {
+      int imported = 0;
+      for (final row in selectedRows) {
+        final catId = row.categoryId ??
+            (row.type == 'income' ? _defaultIncomeCatId : _defaultExpenseCatId);
+        await FinanceService.instance.addTransaction(
+          accountId: acc.id!,
+          categoryId: catId,
+          type: row.type,
+          amount: row.amount,
+          bookType: acc.bookType,
+          date: row.date,
+          description: row.description,
+        );
+        imported++;
+      }
+
+      await _loadMaster();
+      await _rematchDuplicates(parsed);
+      if (!mounted) return;
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '$imported mutasi berhasil diimpor ke ${acc.name}! Saldo dompet terbarui otomatis ✓',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal mengimpor mutasi: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final acc = _selectedAccount;
+    final parsed = _parsed;
+    final allRows = parsed?.rows ?? [];
+    final newCount = allRows.where((r) => !r.isDuplicate).length;
+    final dupCount = allRows.where((r) => r.isDuplicate).length;
+    final selectedCount = allRows.where((r) => r.selected).length;
+
+    final visibleRows = allRows.where((r) {
+      if (_rowFilter == 'new') return !r.isDuplicate;
+      if (_rowFilter == 'duplicate') return r.isDuplicate;
+      return true;
+    }).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Opname & Import PDF / CSV'),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+              children: [
+                // 1. PILIH DOMPET & FILE PDF/CSV
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: AppColors.orangeSoft,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.picture_as_pdf_rounded,
+                                color: AppColors.primary,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Rekonsiliasi Mutasi Bank (Offline)',
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.titleText(context),
+                                    ),
+                                  ),
+                                  Text(
+                                    'Mendukung e-Statement PDF BRImo/Bank & CSV mutasi (anti-duplikat).',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: AppColors.mutedText(context),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<int>(
+                          initialValue: _selectedAccountId,
+                          decoration: const InputDecoration(
+                            labelText: 'Dompet Target',
+                            prefixIcon: Icon(Icons.account_balance_wallet_outlined),
+                          ),
+                          items: _accounts
+                              .map(
+                                (a) => DropdownMenuItem(
+                                  value: a.id,
+                                  child: Text(
+                                    '${a.name} (${RupiahFormatter.format(a.balance)})',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) async {
+                            setState(() => _selectedAccountId = v);
+                            if (_parsed != null) {
+                              await _rematchDuplicates(_parsed!);
+                              if (mounted) setState(() {});
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            onPressed: _busy ? null : _pickAndParseFile,
+                            icon: _busy
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.upload_file_rounded),
+                            label: Text(
+                              _fileName == null
+                                  ? 'Pilih File PDF e-Statement / CSV'
+                                  : 'Ganti File ($_fileName)',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                if (parsed != null && acc != null) ...[
+                  const SizedBox(height: 12),
+
+                  // 2. RINGKASAN SALDO & OPNAME CEPAT DARI PDF/CSV
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Ringkasan ${parsed.bankLabel}${parsed.period != null ? ' · ${parsed.period}' : ''}',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.titleText(context),
+                            ),
+                          ),
+                          if (parsed.accountNumber != null)
+                            Text(
+                              'No. Rekening: ${parsed.accountNumber}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.mutedText(context),
+                              ),
+                            ),
+                          const Divider(height: 18),
+                          _StatRow(
+                            'Saldo Aplikasi (${acc.name})',
+                            RupiahFormatter.format(acc.balance),
+                          ),
+                          if (parsed.closingBalance != null) ...[
+                            const SizedBox(height: 6),
+                            _StatRow(
+                              'Saldo Akhir di File',
+                              RupiahFormatter.format(parsed.closingBalance!),
+                              valueColor: AppColors.primary,
+                            ),
+                            const SizedBox(height: 6),
+                            _StatRow(
+                              'Selisih (File − Aplikasi)',
+                              '${(parsed.closingBalance! - acc.balance) >= 0 ? '+' : '-'}${RupiahFormatter.format((parsed.closingBalance! - acc.balance).abs())}',
+                              valueColor:
+                                  parsed.closingBalance! == acc.balance
+                                      ? AppColors.income
+                                      : AppColors.expense,
+                            ),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: _busy ? null : _opnameToClosingBalance,
+                                icon: const Icon(Icons.fact_check_outlined, size: 18),
+                                label: Text(
+                                  'Opname Saldo ke ${RupiahFormatter.format(parsed.closingBalance!)}',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // 3. KATEGORI DEFAULT & FILTER BARIS MUTASI
+                  if (allRows.isNotEmpty) ...[
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Daftar Mutasi Terbaca (${allRows.length} baris)',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.titleText(context),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: DropdownButtonFormField<int>(
+                                    initialValue: _defaultExpenseCatId,
+                                    isDense: true,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Kategori Keluar',
+                                      contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
+                                      ),
+                                    ),
+                                    items: _expenseCats
+                                        .map((c) => DropdownMenuItem(
+                                              value: c.id,
+                                              child: Text(
+                                                c.name,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(fontSize: 12),
+                                              ),
+                                            ))
+                                        .toList(),
+                                    onChanged: (v) =>
+                                        setState(() => _defaultExpenseCatId = v),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: DropdownButtonFormField<int>(
+                                    initialValue: _defaultIncomeCatId,
+                                    isDense: true,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Kategori Masuk',
+                                      contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
+                                      ),
+                                    ),
+                                    items: _incomeCats
+                                        .map((c) => DropdownMenuItem(
+                                              value: c.id,
+                                              child: Text(
+                                                c.name,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(fontSize: 12),
+                                              ),
+                                            ))
+                                        .toList(),
+                                    onChanged: (v) =>
+                                        setState(() => _defaultIncomeCatId = v),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                ChoiceChip(
+                                  label: Text('Semua (${allRows.length})'),
+                                  selected: _rowFilter == 'all',
+                                  onSelected: (_) =>
+                                      setState(() => _rowFilter = 'all'),
+                                ),
+                                ChoiceChip(
+                                  label: Text('Belum Tercatat ($newCount)'),
+                                  selected: _rowFilter == 'new',
+                                  onSelected: (_) =>
+                                      setState(() => _rowFilter = 'new'),
+                                ),
+                                ChoiceChip(
+                                  label: Text('Sudah Ada ($dupCount)'),
+                                  selected: _rowFilter == 'duplicate',
+                                  onSelected: (_) =>
+                                      setState(() => _rowFilter = 'duplicate'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                TextButton(
+                                  onPressed: () {
+                                    setState(() {
+                                      for (final r in allRows) {
+                                        r.selected = !r.isDuplicate;
+                                      }
+                                    });
+                                  },
+                                  child: const Text('Pilih yg Baru Saja',
+                                      style: TextStyle(fontSize: 11.5)),
+                                ),
+                                TextButton(
+                                  onPressed: () {
+                                    setState(() {
+                                      for (final r in allRows) {
+                                        r.selected = false;
+                                      }
+                                    });
+                                  },
+                                  child: const Text('Batal Semua',
+                                      style: TextStyle(fontSize: 11.5)),
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 8),
+                            ...visibleRows.map((row) {
+                              final isInc = row.type == 'income';
+                              return CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                controlAffinity: ListTileControlAffinity.leading,
+                                value: row.selected,
+                                onChanged: (v) =>
+                                    setState(() => row.selected = v ?? false),
+                                title: Text(
+                                  row.description,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Row(
+                                  children: [
+                                    Text(
+                                      row.date,
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: row.isDuplicate
+                                            ? AppColors.income
+                                                .withValues(alpha: 0.14)
+                                            : AppColors.primary
+                                                .withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        row.isDuplicate ? 'Sudah Ada' : 'Baru',
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: row.isDuplicate
+                                              ? AppColors.income
+                                              : AppColors.primary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                secondary: Text(
+                                  '${isInc ? '+' : '-'}${RupiahFormatter.format(row.amount)}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: isInc
+                                        ? AppColors.income
+                                        : AppColors.expense,
+                                  ),
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+      bottomNavigationBar: (parsed != null && selectedCount > 0)
+          ? SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: ElevatedButton.icon(
+                  onPressed: _busy ? null : _importSelectedRows,
+                  icon: const Icon(Icons.download_done_rounded),
+                  label: Text('Impor $selectedCount Mutasi Terpilih'),
+                ),
+              ),
+            )
+          : null,
+    );
+  }
+}
+
+class _StatRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color? valueColor;
+  const _StatRow(this.label, this.value, {this.valueColor});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: TextStyle(fontSize: 12, color: AppColors.mutedText(context)),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+            color: valueColor ?? AppColors.titleText(context),
+          ),
+        ),
+      ],
+    );
+  }
+}

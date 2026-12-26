@@ -2,6 +2,7 @@ import 'package:atur_dana_mobile/data/db/database_helper.dart';
 import 'package:atur_dana_mobile/data/services/app_updater_service.dart';
 import 'package:atur_dana_mobile/data/services/finance_service.dart';
 import 'package:atur_dana_mobile/data/services/receipt_scanner_service.dart';
+import 'package:atur_dana_mobile/data/services/statement_parser_service.dart';
 import 'package:atur_dana_mobile/data/services/sync_service.dart';
 import 'package:atur_dana_mobile/utils/rupiah_formatter.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -192,6 +193,52 @@ KEMBALI          15.000
       final debts = await db.query('debts', where: 'sync_uuid = ?', whereArgs: ['d-1']);
       expect(debts.first['paid_amount'], 300000);
       await db.close();
+    });
+  });
+
+  group('StatementParserService (PDF BRImo & CSV)', () {
+    test('parse teks e-Statement BRImo multi-baris, Admin Fee, Salary, dan Saldo Akhir', () {
+      const sampleBri = '''
+No. Rekening : 066901056408505
+Periode Transaksi : 01/12/26 - 26/12/26
+Created By BRIMO
+Tanggal Transaksi Uraian Transaksi Teller Debet Kredit Saldo
+01/12/26 07:52:42 Pembayaran QRIS KANTIN BERKAH 8888105 7,000.00 0.00 1,469,717.00
+02/12/26 13:08:09 Transfer BI-Fast ke Bank Lain - 102238053613 -
+Muhammad Luthfi Naldi
+8888579 250,000.00 0.00 1,123,717.00
+20/12/26 23:59:59 Admin Fee 6,000.00 0.00 106,126.00
+23/12/26 06:00:38 SALARY DESEMBER 2026 BRI REPO 3 CMSPYRL 0.00 4,320,000.00 4,355,126.00
+Saldo Awal Total Transaksi Debet Total Transaksi Kredit Saldo Akhir
+1,476,717.00 5,388,634.00 5,670,543.00 1,758,626.00
+''';
+      final parsed = StatementParserService.parseStatementText(sampleBri);
+      expect(parsed.bankLabel, 'BRI / BRImo');
+      expect(parsed.accountNumber, '066901056408505');
+      expect(parsed.closingBalance, 1758626);
+      expect(parsed.rows.length, 4);
+      expect(parsed.rows[0].amount, 7000);
+      expect(parsed.rows[0].type, 'expense');
+      expect(parsed.rows[1].amount, 250000);
+      expect(parsed.rows[2].description, 'Admin Fee');
+      expect(parsed.rows[2].amount, 6000);
+      expect(parsed.rows[3].type, 'income');
+      expect(parsed.rows[3].amount, 4320000);
+    });
+
+    test('parse CSV mutasi bank standar dengan saldo akhir', () {
+      const sampleCsv = '''
+Tanggal,Uraian,Debet,Kredit,Saldo
+25/12/2026,QRIS Keluarga Swalayan,132000,0,1738626
+25/12/2026,DANA Masuk,0,20000,1758626
+''';
+      final parsed = StatementParserService.parseCsvText(sampleCsv);
+      expect(parsed.rows.length, 2);
+      expect(parsed.rows[0].type, 'expense');
+      expect(parsed.rows[0].amount, 132000);
+      expect(parsed.rows[1].type, 'income');
+      expect(parsed.rows[1].amount, 20000);
+      expect(parsed.closingBalance, 1758626);
     });
   });
 

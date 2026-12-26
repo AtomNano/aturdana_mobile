@@ -16,6 +16,7 @@ import 'master_relations_screen.dart';
 import 'plans_screen.dart';
 import 'recurring_screen.dart';
 import 'reports_screen.dart';
+import 'statement_reconcile_screen.dart';
 import 'sync_screen.dart';
 import 'targets_screen.dart';
 import 'wallets_screen.dart';
@@ -522,6 +523,16 @@ class _MoreScreenState extends State<MoreScreen> {
                     'Gabungkan transaksi lama Website & transaksi baru HP'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _push(SyncScreen(onDataSynced: widget.onDataChanged)),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.picture_as_pdf_rounded,
+                    color: AppColors.expense),
+                title: const Text('Opname & Import PDF / CSV Bank'),
+                subtitle: const Text(
+                    'Rekonsiliasi e-Statement PDF BRImo/Bank & CSV anti-duplikat'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const StatementReconcileScreen()),
               ),
               const Divider(height: 1),
               SwitchListTile.adaptive(
