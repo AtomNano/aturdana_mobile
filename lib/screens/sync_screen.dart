@@ -368,7 +368,7 @@ class _SyncScreenState extends State<SyncScreen> {
                   children: [
                     Expanded(
                       child: ChoiceChip(
-                        label: const Text('Kode Sambung (Google/Web)'),
+                        label: const Text('Kode Sambung'),
                         selected: _usePairingCode,
                         onSelected: (_) =>
                             setState(() => _usePairingCode = true),
