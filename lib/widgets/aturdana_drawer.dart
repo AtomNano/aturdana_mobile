@@ -15,6 +15,7 @@ class AturDanaDrawer extends StatefulWidget {
   final VoidCallback onOpenReports;
   final VoidCallback onOpenCategories;
   final VoidCallback onOpenMasterRelations;
+  final VoidCallback onOpenSync;
 
   const AturDanaDrawer({
     super.key,
@@ -30,6 +31,7 @@ class AturDanaDrawer extends StatefulWidget {
     required this.onOpenReports,
     required this.onOpenCategories,
     required this.onOpenMasterRelations,
+    required this.onOpenSync,
   });
 
   @override
@@ -244,6 +246,14 @@ class _AturDanaDrawerState extends State<AturDanaDrawer> {
                     onTap: () {
                       Navigator.pop(context);
                       widget.onOpenCategories();
+                    },
+                  ),
+                  _DrawerItem(
+                    icon: Icons.cloud_sync_rounded,
+                    label: 'Sinkronisasi Website',
+                    onTap: () {
+                      Navigator.pop(context);
+                      widget.onOpenSync();
                     },
                   ),
                   _DrawerItem(

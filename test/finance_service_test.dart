@@ -2,6 +2,7 @@ import 'package:atur_dana_mobile/data/db/database_helper.dart';
 import 'package:atur_dana_mobile/data/services/app_updater_service.dart';
 import 'package:atur_dana_mobile/data/services/finance_service.dart';
 import 'package:atur_dana_mobile/data/services/receipt_scanner_service.dart';
+import 'package:atur_dana_mobile/data/services/sync_service.dart';
 import 'package:atur_dana_mobile/utils/rupiah_formatter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -49,6 +50,34 @@ KEMBALI          15.000
       expect(res.amount, 35000);
       expect(res.date, DateTime(2026, 12, 20));
       expect(res.description, 'INDOMARET SUDIRMAN PADANG');
+    });
+  });
+
+  group('SyncService helpers', () {
+    test('normalisasi URL server & pencocokan otomatis pemetaan dompet', () {
+      expect(
+        SyncService.normalizeServerUrl('api-aturdana.luthfiserver.site/api/'),
+        'https://api-aturdana.luthfiserver.site',
+      );
+      final map = SyncService.suggestWalletMapping(
+        localAccounts: [
+          {'sync_uuid': 'u1', 'name': 'BCA'},
+          {'sync_uuid': 'u2', 'name': 'Dompet Baru Khusus HP'},
+        ],
+        serverAccounts: const [
+          ServerAccountBrief(
+            id: 7,
+            syncUuid: 'srv-bca',
+            name: 'Bank BCA Utama',
+            type: 'bank',
+            walletRole: 'operational',
+            bookType: 'personal',
+            balance: 1000000,
+          ),
+        ],
+      );
+      expect(map['u1'], 7);
+      expect(map['u2'], 'CREATE_NEW');
     });
   });
 

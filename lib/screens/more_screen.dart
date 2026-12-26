@@ -16,6 +16,7 @@ import 'master_relations_screen.dart';
 import 'plans_screen.dart';
 import 'recurring_screen.dart';
 import 'reports_screen.dart';
+import 'sync_screen.dart';
 import 'targets_screen.dart';
 import 'wallets_screen.dart';
 
@@ -513,6 +514,16 @@ class _MoreScreenState extends State<MoreScreen> {
         Card(
           child: Column(
             children: [
+              ListTile(
+                leading: const Icon(Icons.cloud_sync_rounded,
+                    color: AppColors.primary),
+                title: const Text('Sinkronisasi Website (2 Arah)'),
+                subtitle: const Text(
+                    'Gabungkan transaksi lama Website & transaksi baru HP'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(SyncScreen(onDataSynced: widget.onDataChanged)),
+              ),
+              const Divider(height: 1),
               SwitchListTile.adaptive(
                 secondary: Icon(
                   isDark ? Icons.wb_sunny_rounded : Icons.dark_mode_rounded,

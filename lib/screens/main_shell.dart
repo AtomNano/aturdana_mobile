@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../data/services/app_updater_service.dart';
 import '../data/services/finance_service.dart';
+import '../data/services/sync_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/aturdana_drawer.dart';
 import '../widgets/transaction_sheet.dart';
@@ -16,6 +17,7 @@ import 'more_screen.dart';
 import 'plans_screen.dart';
 import 'recurring_screen.dart';
 import 'reports_screen.dart';
+import 'sync_screen.dart';
 import 'targets_screen.dart';
 import 'transactions_screen.dart';
 import 'wallets_screen.dart';
@@ -39,6 +41,22 @@ class _MainShellState extends State<MainShell> {
     super.initState();
     _loadNotifications();
     _silentCheckUpdate();
+    _silentAutoSync();
+  }
+
+  Future<void> _silentAutoSync() async {
+    await Future<void>.delayed(const Duration(seconds: 3));
+    try {
+      final cfg = await SyncService.getConfig();
+      if (!cfg.isConnected || !cfg.initialMerged || !cfg.autoSyncEnabled) return;
+      final res = await SyncService.syncNow(silent: true);
+      if (mounted && res != null && (res.pulledTransactions > 0 || res.pushedTransactions > 0)) {
+        setState(() => _refreshToken++);
+        _loadNotifications();
+      }
+    } catch (_) {
+      // Offline / server mati -> tetap jalan 100% lokal tanpa gangguan
+    }
   }
 
   Future<void> _loadNotifications() async {
@@ -63,6 +81,15 @@ class _MainShellState extends State<MainShell> {
   void _triggerRefresh() {
     setState(() => _refreshToken++);
     _loadNotifications();
+    _triggerBackgroundPush();
+  }
+
+  Future<void> _triggerBackgroundPush() async {
+    try {
+      final cfg = await SyncService.getConfig();
+      if (!cfg.isConnected || !cfg.initialMerged || !cfg.autoSyncEnabled) return;
+      await SyncService.syncNow(silent: true);
+    } catch (_) {}
   }
 
   void _openNotificationsSheet() {
@@ -284,6 +311,7 @@ class _MainShellState extends State<MainShell> {
         onOpenReports: () => _pushPage(const ReportsScreen()),
         onOpenCategories: () => _pushPage(const CategoriesScreen()),
         onOpenMasterRelations: () => _pushPage(const MasterRelationsScreen()),
+        onOpenSync: () => _pushPage(SyncScreen(onDataSynced: _triggerRefresh)),
       ),
       // Header Persis Website Mobile AturDana!
       appBar: AppBar(
