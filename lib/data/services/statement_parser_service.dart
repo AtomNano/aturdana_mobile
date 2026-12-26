@@ -5,7 +5,8 @@ import '../models/models.dart';
 class PdfPasswordRequiredException implements Exception {
   final String message;
   const PdfPasswordRequiredException([
-    this.message = 'File PDF terkunci password. Masukkan password PDF e-Statement Anda.',
+    this.message =
+        'File PDF terkunci password. Masukkan password PDF e-Statement Anda.',
   ]);
   @override
   String toString() => message;
@@ -13,7 +14,7 @@ class PdfPasswordRequiredException implements Exception {
 
 class StatementMutationRow {
   final String date; // YYYY-MM-DD
-  final String? time; // HH:MM:SS
+  final String? time; // HH:MM[:SS]
   final String description;
   final String type; // expense | income
   final int amount;
@@ -59,8 +60,140 @@ class ParsedStatementResult {
   });
 }
 
+class _DatePrefixResult {
+  final String isoDate;
+  final String? time;
+  final String rest;
+  const _DatePrefixResult(this.isoDate, this.time, this.rest);
+}
+
+class _TxBlock {
+  final String date;
+  final String? time;
+  final List<String> lines;
+  _TxBlock(this.date, this.time, this.lines);
+}
+
+class _ParsedBlockRow {
+  final String type; // income | expense
+  final int amount;
+  final int? runningBalance;
+  final String description;
+  const _ParsedBlockRow(
+    this.type,
+    this.amount,
+    this.runningBalance,
+    this.description,
+  );
+}
+
 class StatementParserService {
+  static const Map<String, int> _monthMap = {
+    'jan': 1, 'januari': 1, 'january': 1,
+    'feb': 2, 'februari': 2, 'february': 2,
+    'mar': 3, 'maret': 3, 'march': 3,
+    'apr': 4, 'april': 4,
+    'mei': 5, 'may': 5,
+    'jun': 6, 'juni': 6, 'june': 6,
+    'jul': 7, 'juli': 7, 'july': 7,
+    'agu': 8, 'ags': 8, 'agustus': 8, 'aug': 8, 'august': 8,
+    'sep': 9, 'sept': 9, 'september': 9,
+    'okt': 10, 'oktober': 10, 'oct': 10, 'october': 10,
+    'nov': 11, 'nop': 11, 'november': 11,
+    'des': 12, 'desember': 12, 'dec': 12, 'december': 12,
+  };
+
+  static final List<RegExp> _ignoreLinePatterns = [
+    r'^halaman\s+\d+',
+    r'^page\s+\d+',
+    r'^pocket\s+transactions?\s+history',
+    r'^pt\s+bank\s+',
+    r'^bank\s+rakyat\s+indonesia',
+    r'^bca\s+digital\s+(?:berizin|is\s+licensed|is\s+a\s+member|sewaktu|tidak)',
+    r'^blubybcadigital\.id',
+    r'^www\.[a-z0-9.-]+\.[a-z]{2,}',
+    r'^created\s+by\s+brimo',
+    r'^mfnpd\d+',
+    r'^statementqita',
+    r'^laporan\s+transaksi\s+finansial',
+    r'^statement\s+of\s+financial\s+transaction',
+    r'^menampilkan\s+transaksi',
+    r'^info\s+penting$',
+    r'^dokumen\s+ini\s+adalah',
+    r'^ditampilkan\s+didasarkan',
+    r'^disclaimer$',
+    r'^terbilang\s*/',
+    r'^biaya\s+materai',
+    r'^revenue\s+stamp',
+    r'^apabila\s+terdapat',
+    r'^in\s+the\s+case\s+of\s+any',
+    r'^salinan\s+rekening\s+koran',
+    r'^the\s+copy\s+of\s+this',
+    r'^apabila\s+ada\s+perubahan',
+    r'^should\s+there\s+be\s+any',
+    r'^kepada\s+yth',
+    r'^no\.?\s*rekening',
+    r'^nomor\s+rekening',
+    r'^account\s+no',
+    r'^nama\s+produk',
+    r'^product\s+name',
+    r'^unit\s+kerja',
+    r'^business\s+unit',
+    r'^alamat\s+unit\s+kerja',
+    r'^valuta\b',
+    r'^currency\b',
+    r'^mata\s+uang',
+    r'^periode\s*(?:transaksi|/\s*period)?\s*[:\s]',
+    r'^transaction\s+period',
+    r'^tanggal\s+laporan',
+    r'^statement\s+date',
+    r'^tanggal\s*(?:&\s*(?:waktu|jam)|transaksi)?\s+.*(?:saldo|balance|jumlah|nominal|debet|debit)',
+    r'^date\s*(?:&\s*time)?\s+.*(?:balance|amount|debit|remark)',
+    r'^keterangan\s*/\s*remarks',
+    r'^detail\s+transaksi\s*\|',
+    r'^uraian\s+transaksi',
+    r'^transaction\s+description',
+    r'^saldo\s+awal\s*(?:/\s*initial\s+balance)?',
+    r'^opening\s+balance',
+    r'^saldo\s+akhir\s*(?:/\s*ending\s+balance)?',
+    r'^closing\s+balance',
+    r'^ending\s+balance',
+    r'^total\s+(?:transaksi|pemasukan|pengeluaran|debit|kredit|credit|income|expense)',
+    r'^saldo\s+terbaru\b',
+    r'^bluaccount\b',
+    r'^blusaving\b',
+    r'^rekening\s*/\s*account',
+    r'^nama\s*/\s*name',
+    r'^serta\s+merupakan\s+peserta',
+    r'^keuangan\s*\(ojk\)',
+    r'^penjaminan\s+lembaga',
+    r'^this\s+report\s+is\s+',
+    r'^1\.\s*laporan\s+ini\s+sesuai',
+    r'^2\.\s*laporan\s+ini\s+dihasilkan',
+    r'^3\.\s*bca\s+digital',
+    r'^4\.\s*bca\s+digital',
+    r'^bersambung\s+ke',
+    r'^call\s+bri\b',
+    r'^dicetak\s+pada',
+    r'^generated\s+on',
+  ].map((p) => RegExp(p, caseSensitive: false)).toList();
+
+  static final RegExp _monthHeaderRe = RegExp(
+    r'^(?:januari|january|februari|february|maret|march|april|mei|may|juni|june|'
+    r'juli|july|agustus|august|september|oktober|october|november|nopember|desember|december)\s+20\d{2}$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _dateRangeRe = RegExp(
+    r'^\s*(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})'
+    r'\s*(?:-|–|s/?d|to|sampai)\s*'
+    r'(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})',
+    caseSensitive: false,
+  );
+
   /// Ekstrak teks dari PDF (mendukung PDF terkunci password) lalu parse mutasinya.
+  /// Mencoba mode layoutText=true terlebih dahulu agar kolom sejajar (BRI/Jago/blu/Nagari),
+  /// lalu fallback ke mode standar bila jumlah baris lebih banyak.
   static ParsedStatementResult parsePdfBytes(
     Uint8List bytes, {
     String? password,
@@ -71,14 +204,66 @@ class StatementParserService {
           ? PdfDocument(inputBytes: bytes, password: password)
           : PdfDocument(inputBytes: bytes);
       final extractor = PdfTextExtractor(doc);
-      final buffer = StringBuffer();
+
+      final layoutBuf = StringBuffer();
       for (int i = 0; i < doc.pages.count; i++) {
-        buffer.writeln(extractor.extractText(startPageIndex: i, endPageIndex: i));
+        layoutBuf.writeln(
+          extractor.extractText(
+            startPageIndex: i,
+            endPageIndex: i,
+            layoutText: true,
+          ),
+        );
       }
-      return parseStatementText(buffer.toString(), sourceType: 'pdf');
+      final layoutResult = parseStatementText(
+        layoutBuf.toString(),
+        sourceType: 'pdf',
+      );
+
+      final plainBuf = StringBuffer();
+      for (int i = 0; i < doc.pages.count; i++) {
+        plainBuf.writeln(
+          extractor.extractText(
+            startPageIndex: i,
+            endPageIndex: i,
+            layoutText: false,
+          ),
+        );
+      }
+      final plainResult = parseStatementText(
+        plainBuf.toString(),
+        sourceType: 'pdf',
+      );
+
+      if (plainResult.rows.length > layoutResult.rows.length) {
+        return ParsedStatementResult(
+          sourceType: 'pdf',
+          bankLabel: plainResult.bankLabel,
+          accountNumber: plainResult.accountNumber ?? layoutResult.accountNumber,
+          period: plainResult.period ?? layoutResult.period,
+          openingBalance: plainResult.openingBalance ?? layoutResult.openingBalance,
+          closingBalance: plainResult.closingBalance ?? layoutResult.closingBalance,
+          totalDebit: plainResult.totalDebit ?? layoutResult.totalDebit,
+          totalCredit: plainResult.totalCredit ?? layoutResult.totalCredit,
+          rows: plainResult.rows,
+        );
+      }
+      return ParsedStatementResult(
+        sourceType: 'pdf',
+        bankLabel: layoutResult.bankLabel,
+        accountNumber: layoutResult.accountNumber ?? plainResult.accountNumber,
+        period: layoutResult.period ?? plainResult.period,
+        openingBalance: layoutResult.openingBalance ?? plainResult.openingBalance,
+        closingBalance: layoutResult.closingBalance ?? plainResult.closingBalance,
+        totalDebit: layoutResult.totalDebit ?? plainResult.totalDebit,
+        totalCredit: layoutResult.totalCredit ?? plainResult.totalCredit,
+        rows: layoutResult.rows,
+      );
     } catch (e) {
       final msg = e.toString().toLowerCase();
-      if (msg.contains('password') || msg.contains('encrypted') || msg.contains('security')) {
+      if (msg.contains('password') ||
+          msg.contains('encrypted') ||
+          msg.contains('security')) {
         throw const PdfPasswordRequiredException();
       }
       rethrow;
@@ -87,128 +272,173 @@ class StatementParserService {
     }
   }
 
-  /// Parser teks e-Statement bank Indonesia (khususnya BRI/BRImo + format tabel Debet/Kredit/Saldo).
+  static (String profile, String label) _detectBankProfile(String text) {
+    final low = text.toLowerCase();
+    if (low.contains('bank jago') ||
+        low.contains('pocket transactions history') ||
+        low.contains('www.jago.com') ||
+        low.contains('riwayat transaksi jago') ||
+        low.contains('jago pay') ||
+        low.contains('kantong utama')) {
+      return ('jago', 'Bank Jago');
+    }
+    if (low.contains('blubybcadigital') ||
+        low.contains('bca digital') ||
+        low.contains('bluaccount') ||
+        low.contains('blusaving')) {
+      return ('blu', 'blu by BCA Digital');
+    }
+    if (low.contains('bank nagari') ||
+        low.contains('banknagari.co.id') ||
+        (low.contains('nomor arsip') && low.contains('d/k'))) {
+      return ('nagari', 'Ollin / Bank Nagari');
+    }
+    if (low.contains('created by brimo') ||
+        low.contains('laporan transaksi finansial') ||
+        low.contains('bank rakyat indonesia') ||
+        low.contains('britama') ||
+        low.contains('brimo')) {
+      return ('bri', 'BRI / BRImo');
+    }
+    if (low.contains('bank central asia') ||
+        low.contains('klikbca') ||
+        low.contains('mybca') ||
+        low.contains('rekening tahapan')) {
+      return ('bca', 'BCA');
+    }
+    if (low.contains('bank mandiri') ||
+        low.contains("livin'") ||
+        low.contains('livin by mandiri')) {
+      return ('mandiri', 'Bank Mandiri');
+    }
+    if (low.contains('bank negara indonesia') ||
+        low.contains('bni mobile') ||
+        low.contains('wondr')) {
+      return ('bni', 'BNI');
+    }
+    if (low.contains('bank syariah indonesia') || low.contains('byond')) {
+      return ('bsi', 'BSI');
+    }
+    if (low.contains('seabank')) {
+      return ('seabank', 'SeaBank');
+    }
+    return ('generic', 'e-Statement Bank');
+  }
+
+  /// Parser teks e-Statement multi-bank Indonesia:
+  /// BRI (BRImo), Bank Jago, blu by BCA Digital, Ollin by Bank Nagari,
+  /// BCA, Bank Mandiri (Livin'), BNI, BSI, SeaBank, & format generik lainnya.
   static ParsedStatementResult parseStatementText(
     String rawText, {
     String sourceType = 'pdf',
   }) {
-    final upper = rawText.toUpperCase();
-    String bankLabel = 'e-Statement Bank';
-    if (upper.contains('BRIMO') || upper.contains('BRITAMA') || upper.contains('BRI')) {
-      bankLabel = 'BRI / BRImo';
-    } else if (upper.contains('BANK NAGARI') || upper.contains('NAGARI')) {
-      bankLabel = 'Bank Nagari';
-    } else if (upper.contains('BCA') || upper.contains('CENTRAL ASIA')) {
-      bankLabel = 'BCA';
-    } else if (upper.contains('MANDIRI') || upper.contains('LIVIN')) {
-      bankLabel = 'Bank Mandiri';
-    } else if (upper.contains('BNI')) {
-      bankLabel = 'BNI';
-    } else if (upper.contains('BSI') || upper.contains('SYARIAH INDONESIA')) {
-      bankLabel = 'BSI';
-    } else if (upper.contains('SEABANK')) {
-      bankLabel = 'SeaBank';
-    }
+    final (bankProfile, bankLabel) = _detectBankProfile(rawText);
+    final stmtYear = _detectStatementYear(rawText);
 
     final accMatch = RegExp(
-      r'(?:No\.?\s*Rekening|Account\s*No)[^\d]*(\d{8,20})',
+      r'(?:No\.?\s*Rekening|Account\s*No|Kantong\s+Utama|bluAccount\s*[-–])[^\d]*(\d[\d\s]{6,22}\d)',
       caseSensitive: false,
     ).firstMatch(rawText);
+    final accNumber = accMatch?.group(1)?.replaceAll(RegExp(r'\s+'), '');
+
     final periodMatch = RegExp(
-      r'(?:Periode\s*Transaksi|Transaction\s*Period)[^\d]*(\d{2}/\d{2}/\d{2,4}\s*[-–]\s*\d{2}/\d{2}/\d{2,4})',
+      r'(?:Periode\s*(?:Transaksi|/\s*Period)?|Transaction\s*Period|Menampilkan\s+transaksi[^\n]*dari)[\s:\n]*'
+      r'((?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{1,2})\s*(?:-|–|s/?d)\s*(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}))',
       caseSensitive: false,
     ).firstMatch(rawText);
 
-    final lines = rawText
+    final rawLines = rawText
         .split(RegExp(r'\r?\n'))
         .map((l) => l.replaceAll(RegExp(r'\s+'), ' ').trim())
         .where((l) => l.isNotEmpty)
         .toList();
 
-    // Gabungkan baris transaksi multi-baris yang dimulai dengan tanggal (DD/MM/YY HH:MM:SS atau DD/MM/YYYY)
-    final rowStartRegex = RegExp(r'^(\d{2}/\d{2}/\d{2,4})(?:\s+(\d{2}:\d{2}:\d{2}))?\s+(.*)$');
-    final stopBlockRegex = RegExp(
-      r'^(Saldo Awal|Opening Balance|Created By|Halaman \d|Page \d|LAPORAN TRANSAKSI|STATEMENT OF|Tanggal Transaksi|Transaction Date|MFNPD|Terbilang|Kepada Yth)',
-      caseSensitive: false,
-    );
+    // 1. Kelompokkan baris ke blok transaksi berdasarkan tanggal di awal baris
+    final blocks = <_TxBlock>[];
+    _TxBlock? currentBlock;
+    bool inSummarySection = false;
 
-    final blocks = <String>[];
-    String? current;
-    for (final line in lines) {
-      if (rowStartRegex.hasMatch(line)) {
-        if (current != null) blocks.add(current);
-        current = line;
-      } else if (stopBlockRegex.hasMatch(line)) {
-        if (current != null) {
-          blocks.add(current);
-          current = null;
+    for (final line in rawLines) {
+      final low = line.toLowerCase();
+
+      if ((low.contains('saldo awal') && low.contains('saldo akhir')) ||
+          low.startsWith('terbilang /') ||
+          low == 'disclaimer' ||
+          low == 'info penting') {
+        inSummarySection = true;
+        currentBlock = null;
+        continue;
+      }
+
+      if (_isIgnoredLine(line)) continue;
+
+      final dp = _parseDatePrefix(line, stmtYear);
+      if (dp != null) {
+        final restLow = dp.rest.toLowerCase();
+        if (restLow.contains('saldo awal') || restLow.contains('opening balance')) {
+          continue;
         }
-      } else if (current != null) {
-        current = '$current $line';
+        inSummarySection = false;
+        currentBlock = _TxBlock(
+          dp.isoDate,
+          dp.time,
+          dp.rest.trim().isNotEmpty ? [dp.rest.trim()] : [],
+        );
+        blocks.add(currentBlock);
+        continue;
+      }
+
+      if (currentBlock != null && !inSummarySection) {
+        currentBlock.lines.add(line);
       }
     }
-    if (current != null) blocks.add(current);
 
+    // 2. Parse setiap blok transaksi
     final parsedRows = <StatementMutationRow>[];
-    // Pola 3 nominal di akhir baris: Debet Kredit Saldo (mis. 7,000.00 0.00 1,469,717.00)
-    final threeMoneyRegex = RegExp(
-      r'((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}|(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})\s+'
-      r'((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}|(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})\s+'
-      r'((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}|(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})\s*$',
-    );
+    int? prevBalance;
 
-    for (final block in blocks) {
-      final dm = rowStartRegex.firstMatch(block);
-      if (dm == null) continue;
-      final dateStr = _normalizeDate(dm.group(1)!);
-      if (dateStr == null) continue;
-      final timeStr = dm.group(2);
-      final rest = dm.group(3) ?? '';
-
-      final mm = threeMoneyRegex.firstMatch(rest);
-      if (mm == null) continue;
-
-      final debit = _parseMoneyToInt(mm.group(1)!);
-      final credit = _parseMoneyToInt(mm.group(2)!);
-      final balance = _parseMoneyToInt(mm.group(3)!);
-
-      if (debit == 0 && credit == 0) continue;
-
-      var desc = rest.substring(0, mm.start).trim();
-      // Bersihkan Teller / User ID di akhir deskripsi BRImo (mis. 8888105, 0271891, CMSPYRL)
-      desc = desc.replaceFirst(RegExp(r'\s+(?:\d{6,8}|[A-Z]{5,9})\s*$'), '').trim();
-      if (desc.isEmpty) desc = 'Mutasi $bankLabel';
-
+    for (final blk in blocks) {
+      if (blk.lines.isEmpty) continue;
+      final parsed = _parseBlockTransaction(blk, bankProfile, prevBalance);
+      if (parsed == null) continue;
+      if (parsed.runningBalance != null) {
+        prevBalance = parsed.runningBalance;
+      }
       parsedRows.add(
         StatementMutationRow(
-          date: dateStr,
-          time: timeStr,
-          description: desc,
-          type: credit > 0 ? 'income' : 'expense',
-          amount: credit > 0 ? credit : debit,
-          runningBalance: balance,
+          date: blk.date,
+          time: blk.time,
+          description: parsed.description,
+          type: parsed.type,
+          amount: parsed.amount,
+          runningBalance: parsed.runningBalance,
         ),
       );
     }
 
-    // Ambil ringkasan Saldo Awal / Total Debet / Total Kredit / Saldo Akhir di halaman terakhir
+    // 3. Ekstrak ringkasan Saldo Awal / Total Debet / Total Kredit / Saldo Akhir
     int? openingBal;
     int? totalDebit;
     int? totalCredit;
     int? closingBal;
 
+    // 3a. Format tabel ringkasan BRI (4 kolom uang)
     final fourMoneyRegex = RegExp(
       r'((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})\s+'
       r'((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})\s+'
       r'((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})\s+'
       r'((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})',
     );
-    final summaryIdx = lines.lastIndexWhere(
-      (l) => l.toLowerCase().contains('saldo akhir') || l.toLowerCase().contains('closing balance'),
+    final summaryIdx = rawLines.lastIndexWhere(
+      (l) =>
+          l.toLowerCase().contains('saldo awal') &&
+          l.toLowerCase().contains('saldo akhir'),
     );
     if (summaryIdx != -1) {
-      for (int i = summaryIdx; i < lines.length && i <= summaryIdx + 5; i++) {
-        final fm = fourMoneyRegex.firstMatch(lines[i]);
+      for (int i = summaryIdx + 1;
+          i < rawLines.length && i <= summaryIdx + 4;
+          i++) {
+        final fm = fourMoneyRegex.firstMatch(rawLines[i]);
         if (fm != null) {
           openingBal = _parseMoneyToInt(fm.group(1)!);
           totalDebit = _parseMoneyToInt(fm.group(2)!);
@@ -219,12 +449,26 @@ class StatementParserService {
       }
     }
 
-    closingBal ??= parsedRows.isNotEmpty ? parsedRows.last.runningBalance : null;
+    // 3b. Label Saldo Akhir / Saldo Terbaru (Bank Jago, blu, BCA, Mandiri, BNI, SeaBank)
+    closingBal ??= _extractEndingBalance(rawLines, bankProfile);
+
+    // 3c. Fallback dari kolom Saldo transaksi terakhir/terbaru (Ollin Bank Nagari, dll.)
+    if (closingBal == null) {
+      final withBal =
+          parsedRows.where((r) => r.runningBalance != null).toList();
+      if (withBal.isNotEmpty) {
+        final firstDate = withBal.first.date;
+        final lastDate = withBal.last.date;
+        closingBal = lastDate.compareTo(firstDate) >= 0
+            ? withBal.last.runningBalance
+            : withBal.first.runningBalance;
+      }
+    }
 
     return ParsedStatementResult(
       sourceType: sourceType,
       bankLabel: bankLabel,
-      accountNumber: accMatch?.group(1),
+      accountNumber: accNumber,
       period: periodMatch?.group(1),
       openingBalance: openingBal,
       closingBalance: closingBal,
@@ -232,6 +476,396 @@ class StatementParserService {
       totalCredit: totalCredit,
       rows: parsedRows,
     );
+  }
+
+  static bool _isIgnoredLine(String line) {
+    if (line.isEmpty) return true;
+    if (_monthHeaderRe.hasMatch(line)) return true;
+    if (_dateRangeRe.hasMatch(line)) return true;
+    for (final re in _ignoreLinePatterns) {
+      if (re.hasMatch(line)) return true;
+    }
+    if (RegExp(r'^[-=_•·|.,\s]+$').hasMatch(line)) return true;
+    return false;
+  }
+
+  static int _detectStatementYear(String fullText) {
+    final m = RegExp(
+      r'(?:periode|menampilkan\s+transaksi)[^\n]*?(20\d{2})',
+      caseSensitive: false,
+    ).firstMatch(fullText);
+    if (m != null) return int.parse(m.group(1)!);
+    final m2 = RegExp(r'\b(202[4-9]|203\d)\b').firstMatch(fullText);
+    if (m2 != null) return int.parse(m2.group(1)!);
+    return DateTime.now().year;
+  }
+
+  static _DatePrefixResult? _parseDatePrefix(String line, int defaultYear) {
+    if (_dateRangeRe.hasMatch(line)) return null;
+
+    // 1. YYYY-MM-DD [HH:MM[:SS]] (Ollin Bank Nagari, ISO)
+    final mIso = RegExp(
+      r'^\s*(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(\d{1,2}[:.]\d{2}(?:[:.]\d{2})?))?(?:\s+(.*)|\s*)$',
+    ).firstMatch(line);
+    if (mIso != null) {
+      final yr = int.parse(mIso.group(1)!);
+      final mo = int.parse(mIso.group(2)!);
+      final d = int.parse(mIso.group(3)!);
+      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && yr >= 2000 && yr <= 2100) {
+        return _DatePrefixResult(
+          '${yr.toString().padLeft(4, '0')}-${mo.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}',
+          mIso.group(4),
+          mIso.group(5) ?? '',
+        );
+      }
+    }
+
+    // 2. DD/MM/YY[YY] [HH:MM[:SS]] atau DD/MM (BRI, BCA, Mandiri, BNI, BSI)
+    final mDmy = RegExp(
+      r'^\s*(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?(?:\s+(\d{1,2}[:.]\d{2}(?:[:.]\d{2})?))?(?:\s+(.*)|\s*)$',
+    ).firstMatch(line);
+    if (mDmy != null) {
+      final d = int.parse(mDmy.group(1)!);
+      final mo = int.parse(mDmy.group(2)!);
+      final yrRaw = mDmy.group(3);
+      final rest = mDmy.group(5) ?? '';
+      if (mo > 12 && d <= 12) return null; // hindari format MM/DD/YYYY footer BRImo
+      var yr = yrRaw != null ? int.parse(yrRaw) : defaultYear;
+      if (yr < 100) yr += 2000;
+      if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12 && yr >= 2000 && yr <= 2100) {
+        if (yrRaw != null || rest.trim().isNotEmpty) {
+          return _DatePrefixResult(
+            '${yr.toString().padLeft(4, '0')}-${mo.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}',
+            mDmy.group(4),
+            rest,
+          );
+        }
+      }
+    }
+
+    // 3. DD Mon [YYYY] [HH:MM[:SS]] (Bank Jago, blu, SeaBank, Mandiri)
+    final mMon = RegExp(
+      r'^\s*(\d{1,2})\s+([A-Za-z]{3,9})(?:\s+(\d{2,4}))?(?:\s+(\d{1,2}[:.]\d{2}(?:[:.]\d{2})?))?(?:\s+(.*)|\s*)$',
+    ).firstMatch(line);
+    if (mMon != null) {
+      final d = int.parse(mMon.group(1)!);
+      final moKey = mMon.group(2)!.toLowerCase();
+      final mo = _monthMap[moKey] ??
+          (moKey.length >= 3 ? _monthMap[moKey.substring(0, 3)] : null);
+      if (mo != null && d >= 1 && d <= 31) {
+        var yr = mMon.group(3) != null ? int.parse(mMon.group(3)!) : defaultYear;
+        if (yr < 100) yr += 2000;
+        if (yr >= 2000 && yr <= 2100) {
+          return _DatePrefixResult(
+            '${yr.toString().padLeft(4, '0')}-${mo.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}',
+            mMon.group(4),
+            mMon.group(5) ?? '',
+          );
+        }
+      }
+    }
+
+    return null;
+  }
+
+  static int? _extractEndingBalance(List<String> lines, String bankProfile) {
+    for (int i = 0; i < lines.length; i++) {
+      final ln = lines[i];
+      final low = ln.toLowerCase();
+
+      // Bank Jago: "Saldo terbaru 31 Des 2026" -> "IDR 50.664,53"
+      if (low.contains('saldo terbaru')) {
+        final mSame = RegExp(r'(?:IDR|Rp\.?)\s*([0-9][0-9.,]+)', caseSensitive: false)
+            .firstMatch(ln);
+        if (mSame != null) {
+          return _parseMoneyToInt(mSame.group(1)!);
+        }
+        for (int off = 1; off <= 2 && i + off < lines.length; off++) {
+          final mNxt = RegExp(r'(?:IDR|Rp\.?)\s*([0-9][0-9.,]+)', caseSensitive: false)
+              .firstMatch(lines[i + off]);
+          if (mNxt != null) {
+            return _parseMoneyToInt(mNxt.group(1)!);
+          }
+        }
+      }
+
+      // Inline label: Saldo Akhir / Ending Balance / Closing Balance
+      final mLabel = RegExp(
+        r'(?:saldo\s+akhir(?:\s*/\s*ending\s+balance)?|ending\s+balance|closing\s+balance|saldo\s+penutupan|saldo\s+tersedia|saldo\s+aktif)',
+        caseSensitive: false,
+      ).firstMatch(ln);
+      if (mLabel != null) {
+        final after = ln.substring(mLabel.end);
+        final mVal = RegExp(
+          r'[:=]?\s*(?:Rp\.?|IDR)?\s*([0-9][0-9.,]{2,})',
+          caseSensitive: false,
+        ).firstMatch(after);
+        if (mVal != null) {
+          return _parseMoneyToInt(mVal.group(1)!);
+        }
+        if (const {'blu', 'mandiri', 'jago', 'seabank', 'generic'}
+            .contains(bankProfile)) {
+          for (int off = 1; off <= 2 && i + off < lines.length; off++) {
+            final nxt = lines[i + off].trim();
+            final mPure = RegExp(
+              r'^(?:Rp\.?|IDR)?\s*([0-9][0-9.,]+)\s*$',
+              caseSensitive: false,
+            ).firstMatch(nxt);
+            if (mPure != null) {
+              return _parseMoneyToInt(mPure.group(1)!);
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  static String _cleanDescription(List<String> parts, String bankProfile) {
+    final cleaned = <String>[];
+    for (final p in parts) {
+      var s = p.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (s.isEmpty) continue;
+      // Hapus jam di awal baris kedua (mis. "07.05", "16:01")
+      s = s.replaceFirst(RegExp(r'^\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\s*'), '').trim();
+      if (s.isEmpty || s == '-') continue;
+      if (bankProfile == 'bri') {
+        s = s
+            .replaceFirst(
+              RegExp(r'\s+(?:\d{6,9}|CMSPYRL|BRIMO|SYSTEM|AUTO)\s*$',
+                  caseSensitive: false),
+              '',
+            )
+            .trim();
+      }
+      if (bankProfile == 'nagari') {
+        s = s.replaceFirst(RegExp(r'^(?:[A-Z]{2,5}\d{5,12}|\d{8,12})\s+'), '').trim();
+      }
+      if (bankProfile == 'jago') {
+        if (RegExp(r'^ID#\s*\S+$', caseSensitive: false).hasMatch(s)) continue;
+        s = s.replaceAll(RegExp(r'\bID#\s*[A-Za-z0-9-]+\b', caseSensitive: false), '').trim();
+      }
+      if (s.isNotEmpty && s != '-') cleaned.add(s);
+    }
+    final joined = cleaned
+        .join(' ')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .replaceAll(RegExp(r'^[\s\-•|]+|[\s\-•|]+$'), '');
+    return joined.length > 160 ? joined.substring(0, 160) : joined;
+  }
+
+  static _ParsedBlockRow? _parseBlockTransaction(
+    _TxBlock block,
+    String bankProfile,
+    int? prevBalance,
+  ) {
+    final lines = block.lines;
+
+    // A. 3 kolom uang desimal: Debet | Kredit | Saldo (BRI, Mandiri, BNI, BSI)
+    final threeColsRe = RegExp(
+      r'^(.*?)\s+((?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2}|(?:\d{1,3}(?:\.\d{3})*|\d+),\d{2})'
+      r'\s+((?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2}|(?:\d{1,3}(?:\.\d{3})*|\d+),\d{2})'
+      r'\s+(-?(?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2}|-?(?:\d{1,3}(?:\.\d{3})*|\d+),\d{2})\s*$',
+    );
+
+    // B. Jumlah + D/K atau DB/CR + [Saldo] (Ollin Bank Nagari, BCA, BNI, BSI)
+    final dkColsRe = RegExp(
+      r'^(.*?)(?:^|\s)((?:\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+|\d+)(?:[.,]\d{2})?)'
+      r'\s+(DB|CR|DR|D|K)\b'
+      r'(?:\s+(-?(?:\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+|\d+)(?:[.,]\d{2})?))?\s*$',
+      caseSensitive: false,
+    );
+
+    // B2. D/K/DB/CR sebelum nominal
+    final dkPrefixRe = RegExp(
+      r'^(.*?)\s+(DB|CR|DR|D|K)\s+'
+      r'((?:\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+|\d+)(?:[.,]\d{2})?)'
+      r'\s+(-?(?:\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+|\d+)(?:[.,]\d{2})?)\s*$',
+      caseSensitive: false,
+    );
+
+    // C. 2 kolom uang: [+/-] Nominal | Saldo (Bank Jago, blu, SeaBank, Mandiri, BCA)
+    final twoColsRe = RegExp(
+      r'^(.*?)(?:^|\s)([+-]\s*)?(?:(?:Rp\.?|IDR)\s*)?'
+      r'(\d{1,3}(?:,\d{3})+\.\d{2}|\d{1,3}(?:\.\d{3})+,\d{2}|\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+|\d+[.,]\d{2})'
+      r'\s+(?:(?:Rp\.?|IDR)\s*)?'
+      r'(-?(?:\d{1,3}(?:,\d{3})+\.\d{2}|\d{1,3}(?:\.\d{3})+,\d{2}|\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+|\d+[.,]\d{2}))\s*$',
+      caseSensitive: false,
+    );
+
+    // D. 1 kolom uang bertanda: +Rp 50.000 / -15.000 (E-Wallet / mutasi sederhana)
+    final oneSignedRe = RegExp(
+      r'^(.*?)(?:^|\s)([+-]\s*)(?:(?:Rp\.?|IDR)\s*)?'
+      r'(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\d+[.,]\d{2})\s*$',
+      caseSensitive: false,
+    );
+
+    // Pola A
+    for (int i = 0; i < lines.length; i++) {
+      final m = threeColsRe.firstMatch(lines[i]);
+      if (m != null) {
+        final debet = _parseMoneyToInt(m.group(2)!);
+        final kredit = _parseMoneyToInt(m.group(3)!);
+        final saldo = _parseMoneyToInt(m.group(4)!);
+        if (debet > 0 || kredit > 0) {
+          final type = (debet >= kredit && debet > 0) ? 'expense' : 'income';
+          final amt = type == 'expense' ? debet : kredit;
+          final parts = [
+            for (int j = 0; j < lines.length; j++)
+              j == i ? (m.group(1) ?? '') : lines[j],
+          ];
+          final desc = _cleanDescription(parts, bankProfile);
+          return _ParsedBlockRow(
+            type,
+            amt,
+            saldo,
+            desc.isNotEmpty ? desc : (type == 'income' ? 'Mutasi Masuk' : 'Mutasi Keluar'),
+          );
+        }
+      }
+    }
+
+    // Pola B & B2
+    for (int i = 0; i < lines.length; i++) {
+      final m = dkColsRe.firstMatch(lines[i]);
+      if (m != null) {
+        final amt = _parseMoneyToInt(m.group(2)!);
+        final flag = m.group(3)!.toUpperCase();
+        final bal = m.group(4) != null ? _parseMoneyToInt(m.group(4)!) : null;
+        if (amt > 0) {
+          final type = (flag == 'K' || flag == 'CR') ? 'income' : 'expense';
+          final parts = [
+            for (int j = 0; j < lines.length; j++)
+              j == i ? (m.group(1) ?? '') : lines[j],
+          ];
+          final desc = _cleanDescription(parts, bankProfile);
+          return _ParsedBlockRow(
+            type,
+            amt,
+            bal,
+            desc.isNotEmpty ? desc : (type == 'income' ? 'Mutasi Masuk' : 'Mutasi Keluar'),
+          );
+        }
+      }
+
+      final m2 = dkPrefixRe.firstMatch(lines[i]);
+      if (m2 != null) {
+        final flag = m2.group(2)!.toUpperCase();
+        final amt = _parseMoneyToInt(m2.group(3)!);
+        final bal = _parseMoneyToInt(m2.group(4)!);
+        if (amt > 0) {
+          final type = (flag == 'K' || flag == 'CR') ? 'income' : 'expense';
+          final parts = [
+            for (int j = 0; j < lines.length; j++)
+              j == i ? (m2.group(1) ?? '') : lines[j],
+          ];
+          final desc = _cleanDescription(parts, bankProfile);
+          return _ParsedBlockRow(
+            type,
+            amt,
+            bal,
+            desc.isNotEmpty ? desc : (type == 'income' ? 'Mutasi Masuk' : 'Mutasi Keluar'),
+          );
+        }
+      }
+    }
+
+    // Pola C (2 kolom: Nominal | Saldo — Bank Jago, blu, SeaBank, Mandiri, BCA)
+    for (int i = 0; i < lines.length; i++) {
+      final m = twoColsRe.firstMatch(lines[i]);
+      if (m != null) {
+        final sign = (m.group(2) ?? '').trim();
+        final amt = _parseMoneyToInt(m.group(3)!);
+        final bal = _parseMoneyToInt(m.group(4)!);
+        if (amt > 0) {
+          final parts = [
+            for (int j = 0; j < lines.length; j++)
+              j == i ? (m.group(1) ?? '') : lines[j],
+          ];
+          final desc = _cleanDescription(parts, bankProfile);
+          final lowDesc = desc.toLowerCase();
+
+          String type;
+          if (sign == '-') {
+            type = 'expense';
+          } else if (sign == '+') {
+            type = 'income';
+          } else {
+            bool matchedMath = false;
+            type = 'expense';
+            if (prevBalance != null && (bal - prevBalance).abs() >= 1) {
+              final tol = (amt * 0.001).round().clamp(2, 100);
+              if (((prevBalance + amt) - bal).abs() <= tol) {
+                type = 'income';
+                matchedMath = true;
+              } else if (((prevBalance - amt) - bal).abs() <= tol) {
+                type = 'expense';
+                matchedMath = true;
+              }
+            }
+            if (!matchedMath) {
+              final isOutKw = _containsAny(lowDesc, const [
+                'transfer ke', 'transfer keluar', 'pembayaran', 'bayar',
+                'qris', 'biaya', 'tarik tunai', 'pembelian',
+                'tambah uang kantong', 'debet', 'debit',
+              ]);
+              final isInKw = _containsAny(lowDesc, const [
+                'dana masuk', 'transfer masuk', 'pencairan', 'tarik uang kantong',
+                'dari ', 'kredit', 'bunga', 'cashback', 'gaji', 'salary',
+              ]);
+              if (isInKw && !isOutKw) {
+                type = 'income';
+              } else if (isOutKw && !isInKw) {
+                type = 'expense';
+              } else if (bankProfile == 'blu' || bankProfile == 'bca') {
+                type = 'income';
+              } else {
+                type = 'expense';
+              }
+            }
+          }
+
+          return _ParsedBlockRow(
+            type,
+            amt,
+            bal,
+            desc.isNotEmpty ? desc : (type == 'income' ? 'Mutasi Masuk' : 'Mutasi Keluar'),
+          );
+        }
+      }
+    }
+
+    // Pola D (1 kolom bertanda +/-)
+    for (int i = 0; i < lines.length; i++) {
+      final m = oneSignedRe.firstMatch(lines[i]);
+      if (m != null) {
+        final sign = m.group(2)!.trim();
+        final amt = _parseMoneyToInt(m.group(3)!);
+        if (amt > 0) {
+          final type = sign == '+' ? 'income' : 'expense';
+          final parts = [
+            for (int j = 0; j < lines.length; j++)
+              j == i ? (m.group(1) ?? '') : lines[j],
+          ];
+          final desc = _cleanDescription(parts, bankProfile);
+          return _ParsedBlockRow(
+            type,
+            amt,
+            null,
+            desc.isNotEmpty ? desc : (type == 'income' ? 'Mutasi Masuk' : 'Mutasi Keluar'),
+          );
+        }
+      }
+    }
+
+    return null;
+  }
+
+  static bool _containsAny(String haystack, List<String> needles) {
+    for (final n in needles) {
+      if (haystack.contains(n)) return true;
+    }
+    return false;
   }
 
   /// Parser file CSV mutasi bank / ekspor AturDana.
@@ -251,21 +885,34 @@ class StatementParserService {
       );
     }
 
-    // Deteksi pemisah kolom (, atau ;)
-    final headerLine = lines.first;
-    final delimiter = ';'.allMatches(headerLine).length > ','.allMatches(headerLine).length
-        ? ';'
-        : ',';
+    // Cari baris header (bisa jadi bukan baris 0 jika ada metadata bank di atasnya)
+    int headerIdx = 0;
+    for (int i = 0; i < lines.length && i < 12; i++) {
+      final low = lines[i].toLowerCase();
+      if (RegExp(r'tanggal|date|tgl').hasMatch(low) &&
+          RegExp(r'uraian|keterangan|deskripsi|description|debet|debit|kredit|credit|nominal|jumlah|amount|mutasi')
+              .hasMatch(low)) {
+        headerIdx = i;
+        break;
+      }
+    }
+
+    final headerLine = lines[headerIdx];
+    final delimiter =
+        ';'.allMatches(headerLine).length > ','.allMatches(headerLine).length
+            ? ';'
+            : ',';
 
     final headers = _splitCsvLine(headerLine, delimiter)
         .map((h) => h.toLowerCase().trim())
         .toList();
 
     int idxDate = _findHeaderIdx(headers, ['tanggal', 'date', 'tgl', 'waktu']);
-    int idxDesc = _findHeaderIdx(headers, ['uraian', 'keterangan', 'deskripsi', 'description', 'catatan', 'memo']);
+    int idxDesc = _findHeaderIdx(
+        headers, ['uraian', 'keterangan', 'deskripsi', 'description', 'catatan', 'memo', 'rincian']);
     int idxDebit = _findHeaderIdx(headers, ['debet', 'debit', 'keluar', 'pengeluaran']);
     int idxCredit = _findHeaderIdx(headers, ['kredit', 'credit', 'masuk', 'pemasukan']);
-    int idxType = _findHeaderIdx(headers, ['tipe', 'jenis', 'type']);
+    int idxType = _findHeaderIdx(headers, ['tipe', 'jenis', 'type', 'd/k', 'dk', 'db/cr']);
     int idxAmount = _findHeaderIdx(headers, ['nominal', 'jumlah', 'amount', 'mutasi']);
     int idxBalance = _findHeaderIdx(headers, ['saldo', 'balance']);
 
@@ -274,14 +921,16 @@ class StatementParserService {
     final rows = <StatementMutationRow>[];
     int? lastBalance;
 
-    for (int i = 1; i < lines.length; i++) {
+    for (int i = headerIdx + 1; i < lines.length; i++) {
       final cols = _splitCsvLine(lines[i], delimiter);
       if (cols.length <= idxDate) continue;
 
       final dateStr = _normalizeDate(cols[idxDate]);
       if (dateStr == null) continue;
 
-      final desc = (idxDesc != -1 && idxDesc < cols.length && cols[idxDesc].trim().isNotEmpty)
+      final desc = (idxDesc != -1 &&
+              idxDesc < cols.length &&
+              cols[idxDesc].trim().isNotEmpty)
           ? cols[idxDesc].trim()
           : 'Mutasi CSV';
 
@@ -307,8 +956,13 @@ class StatementParserService {
         final isNeg = rawAmt.startsWith('-');
         amount = _parseMoneyToInt(rawAmt);
         if (idxType != -1 && idxType < cols.length) {
-          final tVal = cols[idxType].toLowerCase();
-          if (tVal.contains('masuk') || tVal.contains('income') || tVal.contains('kredit') || tVal.contains('cr')) {
+          final tVal = cols[idxType].trim().toLowerCase();
+          if (tVal == 'k' ||
+              tVal == 'cr' ||
+              tVal.contains('masuk') ||
+              tVal.contains('income') ||
+              tVal.contains('kredit') ||
+              tVal.contains('credit')) {
             type = 'income';
           } else {
             type = 'expense';
@@ -321,7 +975,9 @@ class StatementParserService {
       if (type == null || amount <= 0) continue;
 
       int? bal;
-      if (idxBalance != -1 && idxBalance < cols.length && cols[idxBalance].trim().isNotEmpty) {
+      if (idxBalance != -1 &&
+          idxBalance < cols.length &&
+          cols[idxBalance].trim().isNotEmpty) {
         bal = _parseMoneyToInt(cols[idxBalance]);
         lastBalance = bal;
       }
@@ -352,11 +1008,9 @@ class StatementParserService {
   ) {
     final counts = <String, int>{};
     for (final tx in existingAccountTxs) {
-      // Untuk transfer keluar dari dompet ini, di mutasi bank muncul sebagai Debet (expense)
       final effectiveType = tx.type == 'income' ? 'income' : 'expense';
       final key = '${tx.date}|$effectiveType|${tx.amount}';
       counts[key] = (counts[key] ?? 0) + 1;
-      // Juga cek admin fee transfer yang sering muncul sebagai baris Debet terpisah (mis. Rp 2.500 BI-Fast)
       if (tx.type == 'transfer' && tx.adminFee > 0) {
         final feeKey = '${tx.date}|expense|${tx.adminFee}';
         counts[feeKey] = (counts[feeKey] ?? 0) + 1;
@@ -406,26 +1060,14 @@ class StatementParserService {
   }
 
   static String? _normalizeDate(String raw) {
-    final s = raw.trim().split(' ').first;
-    // YYYY-MM-DD
-    final iso = RegExp(r'^(20\d{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\d|3[01])$').firstMatch(s);
-    if (iso != null) {
-      return '${iso.group(1)}-${iso.group(2)!.padLeft(2, '0')}-${iso.group(3)!.padLeft(2, '0')}';
-    }
-    // DD/MM/YY atau DD/MM/YYYY
-    final dmy = RegExp(r'^(0?[1-9]|[12]\d|3[01])[-/.](0?[1-9]|1[0-2])[-/.](20\d{2}|\d{2})$').firstMatch(s);
-    if (dmy != null) {
-      var y = int.parse(dmy.group(3)!);
-      if (y < 100) y += 2000;
-      return '$y-${dmy.group(2)!.padLeft(2, '0')}-${dmy.group(1)!.padLeft(2, '0')}';
-    }
-    return null;
+    final dp = _parseDatePrefix(raw.trim(), DateTime.now().year);
+    return dp?.isoDate;
   }
 
   static int _parseMoneyToInt(String raw) {
     var s = raw.trim().replaceAll(RegExp(r'[^0-9.,]'), '');
     if (s.isEmpty) return 0;
-    // Buang desimal 2 digit di belakang (.00 atau ,00)
+    // Buang desimal 2 digit di belakang (.00, .53, ,00, ,56)
     if (RegExp(r'[.,]\d{2}$').hasMatch(s) && s.length > 3) {
       s = s.substring(0, s.length - 3);
     }

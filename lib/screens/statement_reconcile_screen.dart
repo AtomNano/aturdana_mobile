@@ -392,7 +392,7 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                                     ),
                                   ),
                                   Text(
-                                    'Mendukung e-Statement PDF BRImo/Bank & CSV mutasi (anti-duplikat).',
+                                    'Mendukung PDF e-Statement BRI/BRImo, Bank Jago, blu BCA Digital, Ollin Bank Nagari, BCA, Mandiri, BNI, BSI, SeaBank & CSV (anti-duplikat).',
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       color: AppColors.mutedText(context),
