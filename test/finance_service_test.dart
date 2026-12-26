@@ -56,8 +56,8 @@ KEMBALI          15.000
   group('SyncService helpers', () {
     test('normalisasi URL server & pencocokan otomatis pemetaan dompet', () {
       expect(
-        SyncService.normalizeServerUrl('api-aturdana.luthfiserver.site/api/'),
-        'https://api-aturdana.luthfiserver.site',
+        SyncService.normalizeServerUrl('aturdana.lutechpadang.my.id/api/'),
+        'https://aturdana.lutechpadang.my.id',
       );
       final map = SyncService.suggestWalletMapping(
         localAccounts: [

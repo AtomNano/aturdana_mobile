@@ -95,7 +95,7 @@ class SyncRunResult {
 }
 
 class SyncService {
-  static const defaultServerUrl = 'https://api-aturdana.luthfiserver.site';
+  static const defaultServerUrl = 'https://aturdana.lutechpadang.my.id';
 
   static const _kServerUrl = 'aturdana_sync_server_url';
   static const _kToken = 'aturdana_sync_token';
