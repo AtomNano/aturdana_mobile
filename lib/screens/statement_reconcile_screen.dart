@@ -4,10 +4,13 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../data/models/models.dart';
+import '../data/services/db_account_helper.dart';
 import '../data/services/finance_service.dart';
+import '../data/services/smart_rule_service.dart';
 import '../data/services/statement_parser_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
+import 'smart_rules_screen.dart';
 
 class StatementReconcileScreen extends StatefulWidget {
   final int? initialAccountId;
@@ -149,12 +152,126 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
 
   Future<void> _rematchDuplicates(ParsedStatementResult result) async {
     final accId = _selectedAccountId;
-    if (accId == null) return;
+    final acc = _selectedAccount;
+    if (accId == null || acc == null) return;
+
+    // Simpan nomor rekening otomatis jika terbaca di PDF & belum tersimpan di dompet
+    if (result.accountNumber != null &&
+        result.accountNumber!.length >= 6 &&
+        acc.accountNumber.isEmpty) {
+      await DbAccountHelper.saveAccountNumber(accId, result.accountNumber!);
+    }
+
     final existing = await FinanceService.instance.getTransactions(
       accountId: accId,
       limit: 5000,
     );
     StatementParserService.markExistingDuplicates(result.rows, existing);
+
+    // Fase 1: Terapkan Aturan Pintar (Smart Rules)
+    final rules = await SmartRuleService.instance.getRules(activeOnly: true);
+    SmartRuleService.applyRulesToRows(
+      rows: result.rows,
+      rules: rules,
+      accountId: accId,
+    );
+
+    // Fase 2: Deteksi Pindah Saldo Antar Rekening Sendiri + Admin BI-Fast
+    final allTxs = await FinanceService.instance.getTransactions(limit: 5000);
+    StatementParserService.detectCrossBankTransfersAndFees(
+      parsedRows: result.rows,
+      sourceAccount: acc,
+      allAccounts: _accounts,
+      otherAccountsTxs: allTxs,
+    );
+  }
+
+  Future<void> _quickCreateRuleForRow(StatementMutationRow row) async {
+    final kwCtrl = TextEditingController(
+      text: SmartRuleService.suggestKeywordFromDescription(row.description),
+    );
+    final cats = row.type == 'income' ? _incomeCats : _expenseCats;
+    int? selectedCatId = row.categoryId ??
+        (row.type == 'income' ? _defaultIncomeCatId : _defaultExpenseCatId);
+    String selectedBook = row.bookType ?? '';
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Ingat Aturan Pintar?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: kwCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Kata Kunci Merchant / Deskripsi',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int?>(
+                  initialValue: selectedCatId,
+                  decoration: const InputDecoration(labelText: 'Kategori Otomatis'),
+                  items: cats
+                      .map((c) => DropdownMenuItem<int?>(
+                            value: c.id,
+                            child: Text(c.name, overflow: TextOverflow.ellipsis),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setDlg(() => selectedCatId = v),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedBook,
+                  decoration: const InputDecoration(labelText: 'Buku Kas'),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('Ikuti bawaan dompet')),
+                    DropdownMenuItem(value: 'personal', child: Text('Pribadi')),
+                    DropdownMenuItem(value: 'custodial', child: Text('Dana Kos / Titipan')),
+                    DropdownMenuItem(value: 'business', child: Text('Buku Bisnis')),
+                  ],
+                  onChanged: (v) => setDlg(() => selectedBook = v ?? ''),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (kwCtrl.text.trim().isEmpty) return;
+                await SmartRuleService.instance.saveRule(
+                  keyword: kwCtrl.text.trim(),
+                  accountId: _selectedAccountId,
+                  direction: row.type,
+                  categoryId: selectedCatId,
+                  bookType: selectedBook.isEmpty ? null : selectedBook,
+                );
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              },
+              child: const Text('Simpan Aturan'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true && _parsed != null) {
+      await _rematchDuplicates(_parsed!);
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Aturan pintar disimpan & diterapkan ke daftar mutasi ✓'),
+          ),
+        );
+      }
+    }
   }
 
   Future<String?> _askPdfPasswordDialog() async {
@@ -296,14 +413,23 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
     try {
       int imported = 0;
       for (final row in selectedRows) {
-        final catId = row.categoryId ??
-            (row.type == 'income' ? _defaultIncomeCatId : _defaultExpenseCatId);
+        if (row.isAbsorbedAdminFee) continue;
+        final isTransfer =
+            row.importAsTransfer && row.suggestedTransferAccountId != null;
+        final catId = isTransfer
+            ? null
+            : (row.categoryId ??
+                (row.type == 'income'
+                    ? _defaultIncomeCatId
+                    : _defaultExpenseCatId));
         await FinanceService.instance.addTransaction(
           accountId: acc.id!,
+          toAccountId: isTransfer ? row.suggestedTransferAccountId : null,
           categoryId: catId,
-          type: row.type,
+          type: isTransfer ? 'transfer' : row.type,
           amount: row.amount,
-          bookType: acc.bookType,
+          adminFee: isTransfer ? row.pairedAdminFee : 0,
+          bookType: row.bookType ?? acc.bookType,
           date: row.date,
           description: row.description,
         );
@@ -350,6 +476,22 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Opname & Import PDF / CSV'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.auto_awesome_rounded),
+            tooltip: 'Kelola Aturan Pintar',
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const SmartRulesScreen()),
+              );
+              if (_parsed != null) {
+                await _rematchDuplicates(_parsed!);
+                if (mounted) setState(() {});
+              }
+            },
+          ),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -649,63 +791,160 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                             const Divider(height: 8),
                             ...visibleRows.map((row) {
                               final isInc = row.type == 'income';
+                              final isTrf = row.importAsTransfer &&
+                                  row.suggestedTransferAccountId != null;
                               return CheckboxListTile(
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,
                                 controlAffinity: ListTileControlAffinity.leading,
                                 value: row.selected,
-                                onChanged: (v) =>
-                                    setState(() => row.selected = v ?? false),
+                                onChanged: row.isAbsorbedAdminFee
+                                    ? null
+                                    : (v) => setState(
+                                          () => row.selected = v ?? false,
+                                        ),
                                 title: Text(
                                   row.description,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w700,
+                                    decoration: row.isAbsorbedAdminFee
+                                        ? TextDecoration.lineThrough
+                                        : null,
                                   ),
                                 ),
-                                subtitle: Row(
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      row.date,
-                                      style: const TextStyle(fontSize: 11),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 1.5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: row.isDuplicate
-                                            ? AppColors.income
-                                                .withValues(alpha: 0.14)
-                                            : AppColors.primary
-                                                .withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        row.isDuplicate ? 'Sudah Ada' : 'Baru',
-                                        style: TextStyle(
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: row.isDuplicate
-                                              ? AppColors.income
-                                              : AppColors.primary,
+                                    const SizedBox(height: 2),
+                                    Wrap(
+                                      spacing: 5,
+                                      runSpacing: 4,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          row.date,
+                                          style: const TextStyle(fontSize: 11),
                                         ),
-                                      ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 1.5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: row.isAbsorbedAdminFee
+                                                ? Colors.blueGrey
+                                                    .withValues(alpha: 0.16)
+                                                : (row.isDuplicate
+                                                    ? AppColors.income
+                                                        .withValues(alpha: 0.14)
+                                                    : AppColors.primary
+                                                        .withValues(alpha: 0.14)),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            row.isAbsorbedAdminFee
+                                                ? 'Digabung Admin Transfer'
+                                                : (row.isDuplicate
+                                                    ? 'Sudah Ada'
+                                                    : 'Baru'),
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: row.isAbsorbedAdminFee
+                                                  ? Colors.blueGrey
+                                                  : (row.isDuplicate
+                                                      ? AppColors.income
+                                                      : AppColors.primary),
+                                            ),
+                                          ),
+                                        ),
+                                        if (row.matchedRuleKeyword != null)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 1.5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.purple
+                                                  .withValues(alpha: 0.12),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              '✨ ${row.matchedRuleKeyword}',
+                                              style: const TextStyle(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.purple,
+                                              ),
+                                            ),
+                                          ),
+                                        if (row.suggestedTransferAccountId !=
+                                            null)
+                                          InkWell(
+                                            onTap: () => setState(() =>
+                                                row.importAsTransfer =
+                                                    !row.importAsTransfer),
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 1.5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: (isTrf
+                                                        ? AppColors.transfer
+                                                        : Colors.grey)
+                                                    .withValues(alpha: 0.14),
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                isTrf
+                                                    ? '🔄 Transfer → ${row.suggestedTransferAccountName}${row.pairedAdminFee > 0 ? ' (+Admin ${RupiahFormatter.format(row.pairedAdminFee)})' : ''}'
+                                                    : 'Ubah ke Transfer?',
+                                                style: TextStyle(
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: isTrf
+                                                      ? AppColors.transfer
+                                                      : Colors.blueGrey,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        if (!row.isAbsorbedAdminFee)
+                                          InkWell(
+                                            onTap: () =>
+                                                _quickCreateRuleForRow(row),
+                                            child: const Text(
+                                              '+ Aturan',
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w800,
+                                                color: AppColors.primary,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ],
                                 ),
                                 secondary: Text(
-                                  '${isInc ? '+' : '-'}${RupiahFormatter.format(row.amount)}',
+                                  '${isTrf ? '⇄' : (isInc ? '+' : '-')}${RupiahFormatter.format(row.amount)}',
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w800,
-                                    color: isInc
-                                        ? AppColors.income
-                                        : AppColors.expense,
+                                    color: isTrf
+                                        ? AppColors.transfer
+                                        : (isInc
+                                            ? AppColors.income
+                                            : AppColors.expense),
                                   ),
                                 ),
                               );

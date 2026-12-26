@@ -1,4 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:atur_dana_mobile/data/models/models.dart';
+import 'package:atur_dana_mobile/data/services/bank_fee_audit_service.dart';
+import 'package:atur_dana_mobile/data/services/smart_rule_service.dart';
 import 'package:atur_dana_mobile/data/services/statement_parser_service.dart';
 
 void main() {
@@ -186,6 +189,136 @@ Periode 01 Des 2026 - 26 Des 2026
       expect(rSea.bankLabel, 'SeaBank');
       expect(rSea.closingBalance, 1380000);
       expect(rSea.rows.length, 2);
+    });
+
+    test('Gelombang 1: Smart Rules, Cross-Bank Transfer Matcher + BI-Fast, & Radar Biaya Bank', () {
+      const now = '2026-12-26T00:00:00Z';
+      final briAcc = const AccountModel(
+        id: 1,
+        syncUuid: 'u1',
+        name: 'BRI Utama',
+        accountNumber: '066901056408505',
+        updatedAt: now,
+      );
+      final bluAcc = const AccountModel(
+        id: 2,
+        syncUuid: 'u2',
+        name: 'Blu BCA',
+        accountNumber: '001758627863',
+        updatedAt: now,
+      );
+
+      final rows = [
+        StatementMutationRow(
+          date: '2026-12-24',
+          time: '10:20:09',
+          description: 'Transfer BI-Fast ke Bank Lain - 001758627863 - Muhammad Luthfi Naldi',
+          type: 'expense',
+          amount: 2300000,
+        ),
+        StatementMutationRow(
+          date: '2026-12-24',
+          time: '10:20:09',
+          description: 'Transfer BI-Fast ke Bank Lain - 001758627863 - Muhammad Luthfi Naldi',
+          type: 'expense',
+          amount: 2500,
+        ),
+        StatementMutationRow(
+          date: '2026-12-23',
+          description: 'Pembayaran QRIS SPBU PD KINANTAN 3',
+          type: 'expense',
+          amount: 30000,
+        ),
+      ];
+
+      // 1. Smart Rules
+      final rules = [
+        const SmartRuleModel(
+          id: 1,
+          syncUuid: 'r1',
+          keyword: 'KINANTAN',
+          direction: 'expense',
+          categoryId: 88,
+          updatedAt: now,
+        ),
+      ];
+      final hitCount = SmartRuleService.applyRulesToRows(
+        rows: rows,
+        rules: rules,
+        accountId: 1,
+      );
+      expect(hitCount, 1);
+      expect(rows[2].categoryId, 88);
+      expect(rows[2].matchedRuleKeyword, 'KINANTAN');
+
+      // 2. Cross-Bank Transfer Matcher + Admin BI-Fast Pairing
+      StatementParserService.detectCrossBankTransfersAndFees(
+        parsedRows: rows,
+        sourceAccount: briAcc,
+        allAccounts: [briAcc, bluAcc],
+        otherAccountsTxs: const [],
+      );
+      expect(rows[0].suggestedTransferAccountId, 2);
+      expect(rows[0].importAsTransfer, isTrue);
+      expect(rows[0].pairedAdminFee, 2500);
+      expect(rows[1].isAbsorbedAdminFee, isTrue);
+      expect(rows[1].selected, isFalse);
+
+      // 3. Radar Biaya Siluman & Kebocoran Bank
+      final audit = BankFeeAuditService.analyze(const [
+        TransactionModel(
+          id: 1,
+          syncUuid: 't1',
+          accountId: 1,
+          accountName: 'BRI Utama',
+          type: 'expense',
+          amount: 6000,
+          date: '2026-12-20',
+          description: 'Admin Fee',
+          updatedAt: now,
+        ),
+        TransactionModel(
+          id: 2,
+          syncUuid: 't2',
+          accountId: 1,
+          accountName: 'BRI Utama',
+          toAccountId: 2,
+          type: 'transfer',
+          amount: 2300000,
+          adminFee: 2500,
+          date: '2026-12-24',
+          description: 'Transfer ke Blu',
+          updatedAt: now,
+        ),
+        TransactionModel(
+          id: 3,
+          syncUuid: 't3',
+          accountId: 3,
+          accountName: 'Bank Jago',
+          type: 'expense',
+          amount: 5000,
+          date: '2026-12-12',
+          description: 'Biaya dari Kekurangan Saldo',
+          updatedAt: now,
+        ),
+        TransactionModel(
+          id: 4,
+          syncUuid: 't4',
+          accountId: 4,
+          accountName: 'Bank Nagari',
+          type: 'income',
+          amount: 133,
+          date: '2026-12-20',
+          description: 'BNG TAB 12 2026',
+          updatedAt: now,
+        ),
+      ]);
+      expect(audit.adminAndCardFee, 6000);
+      expect(audit.transferFee, 2500);
+      expect(audit.penaltyFee, 5000);
+      expect(audit.interestIncome, 133);
+      expect(audit.totalGrossFee, 13500);
+      expect(audit.netFee, 13367);
     });
   });
 }

@@ -30,7 +30,7 @@ class DatabaseHelper {
     final fullPath = p.join(dbPath, 'aturdana_local_v1.db');
     return openDatabase(
       fullPath,
-      version: 4,
+      version: 5,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -48,8 +48,41 @@ class DatabaseHelper {
         if (oldVersion < 4) {
           await _upgradeToV4(db);
         }
+        if (oldVersion < 5) {
+          await _upgradeToV5(db);
+        }
       },
     );
+  }
+
+  static Future<void> _upgradeToV5(Database db) async {
+    try {
+      await db.execute(
+        "ALTER TABLE accounts ADD COLUMN account_number TEXT NOT NULL DEFAULT ''",
+      );
+    } catch (_) {}
+    await _createSmartRulesTable(db);
+  }
+
+  static Future<void> _createSmartRulesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS smart_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sync_uuid TEXT NOT NULL UNIQUE,
+        keyword TEXT NOT NULL,
+        account_id INTEGER,
+        direction TEXT NOT NULL DEFAULT 'any',
+        category_id INTEGER,
+        book_type TEXT,
+        priority INTEGER NOT NULL DEFAULT 10,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        is_dirty INTEGER NOT NULL DEFAULT 1,
+        FOREIGN KEY (account_id) REFERENCES accounts(id),
+        FOREIGN KEY (category_id) REFERENCES categories(id)
+      )
+    ''');
   }
 
   static Future<void> _upgradeToV4(Database db) async {
@@ -144,6 +177,7 @@ class DatabaseHelper {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         sync_uuid TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
+        account_number TEXT NOT NULL DEFAULT '',
         type TEXT NOT NULL DEFAULT 'bank',
         wallet_role TEXT NOT NULL DEFAULT 'operational',
         book_type TEXT NOT NULL DEFAULT 'personal',
@@ -280,6 +314,7 @@ class DatabaseHelper {
     await _createRecurringTable(db);
     await _createMasterRelationTables(db);
     await _createDebtPaymentsTable(db);
+    await _createSmartRulesTable(db);
 
     await db.execute(
       'CREATE INDEX idx_tx_date ON transactions(date DESC, id DESC)',

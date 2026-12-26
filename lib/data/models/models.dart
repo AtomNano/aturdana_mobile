@@ -2,6 +2,7 @@ class AccountModel {
   final int? id;
   final String syncUuid;
   final String name;
+  final String accountNumber;
   final String type; // cash, bank, ewallet, investment
   final String walletRole; // operational, cold_saving, business, entrusted
   final String bookType; // personal, business, custodial
@@ -17,6 +18,7 @@ class AccountModel {
     this.id,
     required this.syncUuid,
     required this.name,
+    this.accountNumber = '',
     this.type = 'bank',
     this.walletRole = 'operational',
     this.bookType = 'personal',
@@ -65,6 +67,7 @@ class AccountModel {
       id: map['id'] as int?,
       syncUuid: map['sync_uuid'] as String,
       name: map['name'] as String,
+      accountNumber: (map['account_number'] as String?) ?? '',
       type: (map['type'] as String?) ?? 'bank',
       walletRole: (map['wallet_role'] as String?) ?? 'operational',
       bookType: (map['book_type'] as String?) ?? 'personal',
@@ -526,4 +529,97 @@ class PersonModel {
       deletedAt: map['deleted_at'] as String?,
     );
   }
+}
+
+class SmartRuleModel {
+  final int? id;
+  final String syncUuid;
+  final String keyword;
+  final int? accountId;
+  final String direction; // any | expense | income
+  final int? categoryId;
+  final String? bookType; // null | personal | business | custodial
+  final int priority;
+  final bool isActive;
+  final String updatedAt;
+  final String? deletedAt;
+
+  final String? accountName;
+  final String? categoryName;
+
+  const SmartRuleModel({
+    this.id,
+    required this.syncUuid,
+    required this.keyword,
+    this.accountId,
+    this.direction = 'any',
+    this.categoryId,
+    this.bookType,
+    this.priority = 10,
+    this.isActive = true,
+    required this.updatedAt,
+    this.deletedAt,
+    this.accountName,
+    this.categoryName,
+  });
+
+  factory SmartRuleModel.fromMap(Map<String, dynamic> map) {
+    return SmartRuleModel(
+      id: map['id'] as int?,
+      syncUuid: map['sync_uuid'] as String,
+      keyword: map['keyword'] as String,
+      accountId: map['account_id'] as int?,
+      direction: (map['direction'] as String?) ?? 'any',
+      categoryId: map['category_id'] as int?,
+      bookType: map['book_type'] as String?,
+      priority: (map['priority'] as num?)?.round() ?? 10,
+      isActive: ((map['is_active'] as int?) ?? 1) == 1,
+      updatedAt: map['updated_at'] as String,
+      deletedAt: map['deleted_at'] as String?,
+      accountName: map['account_name'] as String?,
+      categoryName: map['category_name'] as String?,
+    );
+  }
+}
+
+class BankFeeByAccountItem {
+  final int accountId;
+  final String accountName;
+  final int adminAndCardFee;
+  final int transferFee;
+  final int penaltyFee;
+  final int interestIncome;
+
+  const BankFeeByAccountItem({
+    required this.accountId,
+    required this.accountName,
+    this.adminAndCardFee = 0,
+    this.transferFee = 0,
+    this.penaltyFee = 0,
+    this.interestIncome = 0,
+  });
+
+  int get totalGrossFee => adminAndCardFee + transferFee + penaltyFee;
+  int get netFee => totalGrossFee - interestIncome;
+}
+
+class BankFeeAuditSummary {
+  final int adminAndCardFee;
+  final int transferFee;
+  final int penaltyFee;
+  final int interestIncome;
+  final int feeTxCount;
+  final List<BankFeeByAccountItem> perAccount;
+
+  const BankFeeAuditSummary({
+    this.adminAndCardFee = 0,
+    this.transferFee = 0,
+    this.penaltyFee = 0,
+    this.interestIncome = 0,
+    this.feeTxCount = 0,
+    this.perAccount = const [],
+  });
+
+  int get totalGrossFee => adminAndCardFee + transferFee + penaltyFee;
+  int get netFee => totalGrossFee - interestIncome;
 }

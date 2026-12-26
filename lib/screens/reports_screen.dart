@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import '../data/models/models.dart';
+import '../data/services/bank_fee_audit_service.dart';
 import '../data/services/finance_service.dart';
 import '../data/services/local_auth_service.dart';
 import '../data/services/pdf_report_service.dart';
@@ -32,6 +33,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   List<DebtReceivableModel> _debts = [];
   List<DebtReceivableModel> _receivables = [];
   List<TransactionModel> _transactions = [];
+  BankFeeAuditSummary _bankFeeAudit = const BankFeeAuditSummary();
   bool _loading = true;
   bool _exportingPdf = false;
 
@@ -96,6 +98,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       _debts = debts;
       _receivables = receivables;
       _transactions = txs;
+      _bankFeeAudit = BankFeeAuditService.analyze(txs);
       _loading = false;
     });
   }
@@ -323,6 +326,122 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     title: 'Distribusi Pengeluaran',
                     subtitle: 'Periode $periodLabel',
                     items: _catBreakdown,
+                  ),
+                  const SizedBox(height: 16),
+
+                  // BAGIAN 3B: RADAR BIAYA SILUMAN & KEBOCORAN BANK
+                  _SectionHeading('3B. Radar Biaya Siluman & Kebocoran Bank'),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Biaya Bank Bersih ($periodLabel)',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.titleText(context),
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                RupiahFormatter.format(_bankFeeAudit.netFee),
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                  color: _bankFeeAudit.netFee > 0
+                                      ? AppColors.expense
+                                      : AppColors.income,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Rumus: (Admin & Kartu ${RupiahFormatter.format(_bankFeeAudit.adminAndCardFee)} + Biaya Transfer ${RupiahFormatter.format(_bankFeeAudit.transferFee)} + Denda ${RupiahFormatter.format(_bankFeeAudit.penaltyFee)}) − Bunga/Cashback ${RupiahFormatter.format(_bankFeeAudit.interestIncome)}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppColors.mutedText(context),
+                            ),
+                          ),
+                          const Divider(height: 16),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _FeeMiniTile(
+                                  'Admin & Kartu',
+                                  _bankFeeAudit.adminAndCardFee,
+                                  AppColors.expense,
+                                ),
+                              ),
+                              Expanded(
+                                child: _FeeMiniTile(
+                                  'Biaya Transfer',
+                                  _bankFeeAudit.transferFee,
+                                  AppColors.warning,
+                                ),
+                              ),
+                              Expanded(
+                                child: _FeeMiniTile(
+                                  'Denda Saldo',
+                                  _bankFeeAudit.penaltyFee,
+                                  Colors.deepOrange,
+                                ),
+                              ),
+                              Expanded(
+                                child: _FeeMiniTile(
+                                  'Bunga/Cashback',
+                                  _bankFeeAudit.interestIncome,
+                                  AppColors.income,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_bankFeeAudit.perAccount.isNotEmpty) ...[
+                            const Divider(height: 16),
+                            ..._bankFeeAudit.perAccount.take(5).map(
+                              (accFee) => Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        accFee.accountName,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Biaya ${RupiahFormatter.format(accFee.totalGrossFee)}'
+                                      '${accFee.interestIncome > 0 ? ' · Bunga +${RupiahFormatter.format(accFee.interestIncome)}' : ''}',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: accFee.totalGrossFee > 0
+                                            ? AppColors.expense
+                                            : AppColors.income,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 16),
 
@@ -680,6 +799,41 @@ class _SmallMetric extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _FeeMiniTile extends StatelessWidget {
+  final String label;
+  final int amount;
+  final Color color;
+  const _FeeMiniTile(this.label, this.amount, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: AppColors.mutedText(context),
+          ),
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 2),
+        Text(
+          RupiahFormatter.format(amount),
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            color: color,
+          ),
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
     );
   }
 }

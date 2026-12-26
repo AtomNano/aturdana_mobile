@@ -22,6 +22,13 @@ class StatementMutationRow {
   bool isDuplicate;
   bool selected;
   int? categoryId;
+  String? bookType;
+  String? matchedRuleKeyword;
+  int pairedAdminFee;
+  int? suggestedTransferAccountId;
+  String? suggestedTransferAccountName;
+  bool importAsTransfer;
+  bool isAbsorbedAdminFee;
 
   StatementMutationRow({
     required this.date,
@@ -33,6 +40,13 @@ class StatementMutationRow {
     this.isDuplicate = false,
     this.selected = true,
     this.categoryId,
+    this.bookType,
+    this.matchedRuleKeyword,
+    this.pairedAdminFee = 0,
+    this.suggestedTransferAccountId,
+    this.suggestedTransferAccountName,
+    this.importAsTransfer = false,
+    this.isAbsorbedAdminFee = false,
   });
 }
 
@@ -1027,6 +1041,115 @@ class StatementParserService {
       } else {
         row.isDuplicate = false;
         row.selected = true;
+      }
+    }
+  }
+
+  /// Fase 2: Deteksi Otomatis Pindah Saldo Antar Rekening Sendiri (Cross-Bank Transfer Matcher)
+  /// + Penggabungan baris biaya admin BI-Fast (Rp 2.500 / Rp 6.500) ke transaksi transfer induknya!
+  static void detectCrossBankTransfersAndFees({
+    required List<StatementMutationRow> parsedRows,
+    required AccountModel sourceAccount,
+    required List<AccountModel> allAccounts,
+    required List<TransactionModel> otherAccountsTxs,
+  }) {
+    // Reset state deteksi sebelumnya
+    for (final r in parsedRows) {
+      r.pairedAdminFee = 0;
+      r.suggestedTransferAccountId = null;
+      r.suggestedTransferAccountName = null;
+      r.importAsTransfer = false;
+      r.isAbsorbedAdminFee = false;
+    }
+
+    // Layer A: Gabungkan baris biaya admin BI-Fast (Rp 2.500 / Rp 6.500) tepat setelah baris transfer keluar
+    for (int i = 0; i < parsedRows.length - 1; i++) {
+      final cur = parsedRows[i];
+      final nxt = parsedRows[i + 1];
+      if (cur.type != 'expense' || nxt.type != 'expense') continue;
+      if (cur.date != nxt.date) continue;
+
+      final isStandardFee = nxt.amount == 2500 || nxt.amount == 6500;
+      if (!isStandardFee || cur.amount <= nxt.amount) continue;
+
+      final curLow = cur.description.toLowerCase();
+      final nxtLow = nxt.description.toLowerCase();
+      final sameTime = cur.time != null && nxt.time != null && cur.time == nxt.time;
+      final isFeeDesc = nxtLow.contains('adm bi-fast') ||
+          nxtLow.contains('bi-fast') ||
+          nxtLow.contains('atmstrprm') ||
+          curLow == nxtLow;
+
+      if (sameTime || isFeeDesc) {
+        cur.pairedAdminFee = nxt.amount;
+        nxt.isAbsorbedAdminFee = true;
+        nxt.selected = false;
+      }
+    }
+
+    // Layer B: Deteksi pindah saldo antar dompet milik sendiri (via nomor rekening / bank tujuan / transaksi cocok ±1 hari)
+    final otherAccounts =
+        allAccounts.where((a) => a.id != null && a.id != sourceAccount.id).toList();
+    if (otherAccounts.isEmpty) return;
+
+    for (final row in parsedRows) {
+      if (row.isAbsorbedAdminFee || row.type != 'expense') continue;
+      final descLow = row.description.toLowerCase();
+      final descDigits = row.description.replaceAll(RegExp(r'\s+'), '');
+
+      AccountModel? matchedTarget;
+
+      // B1. Cocokkan nomor rekening dompet lain yang muncul di deskripsi (mis. BRI -> blu 001758627863, BRI -> Jago 102238053613)
+      for (final other in otherAccounts) {
+        final accNum = other.accountNumber.replaceAll(RegExp(r'[^0-9]'), '');
+        if (accNum.length >= 6 && descDigits.contains(accNum)) {
+          matchedTarget = other;
+          break;
+        }
+      }
+
+      // B2. Cocokkan transaksi masuk nominal sama di dompet lain dalam rentang ±1 hari
+      if (matchedTarget == null) {
+        final rowDt = DateTime.tryParse(row.date);
+        if (rowDt != null) {
+          for (final otx in otherAccountsTxs) {
+            if (otx.accountId == sourceAccount.id) continue;
+            if (otx.type != 'income' || otx.amount != row.amount) continue;
+            final oDt = DateTime.tryParse(otx.date);
+            if (oDt != null && rowDt.difference(oDt).inDays.abs() <= 1) {
+              for (final a in otherAccounts) {
+                if (a.id == otx.accountId) {
+                  matchedTarget = a;
+                  break;
+                }
+              }
+              if (matchedTarget != null) break;
+            }
+          }
+        }
+      }
+
+      // B3. Cocokkan transfer antar kantong / nama bank dompet lain saat nama penerima adalah pemilik sendiri
+      if (matchedTarget == null &&
+          (descLow.contains('transfer') || descLow.contains('trf '))) {
+        for (final other in otherAccounts) {
+          final nmLow = other.name.toLowerCase();
+          if (nmLow.length >= 3 &&
+              ((nmLow.contains('jago') && descLow.contains('jago')) ||
+                  (nmLow.contains('blu') &&
+                      (descLow.contains('bca digital') || descLow.contains('blusaving'))) ||
+                  (nmLow.contains('bri') && descLow.contains('bank rakyat indonesia')) ||
+                  (nmLow.contains('nagari') && descLow.contains('nagari')))) {
+            matchedTarget = other;
+            break;
+          }
+        }
+      }
+
+      if (matchedTarget != null) {
+        row.suggestedTransferAccountId = matchedTarget.id;
+        row.suggestedTransferAccountName = matchedTarget.name;
+        row.importAsTransfer = !row.isDuplicate;
       }
     }
   }

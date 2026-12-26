@@ -16,6 +16,7 @@ import 'master_relations_screen.dart';
 import 'plans_screen.dart';
 import 'recurring_screen.dart';
 import 'reports_screen.dart';
+import 'smart_rules_screen.dart';
 import 'statement_reconcile_screen.dart';
 import 'sync_screen.dart';
 import 'targets_screen.dart';
@@ -416,6 +417,15 @@ class _MoreScreenState extends State<MoreScreen> {
                 subtitle: const Text('Peran dompet, saldo ditahan & dana kos/titipan'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _push(const WalletsScreen()),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.auto_awesome_rounded,
+                    color: Colors.purple),
+                title: const Text('Aturan Pintar (Auto-Kategori)'),
+                subtitle: const Text('Otomatis kategorikan merchant & dana kos saat import PDF/CSV'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _push(const SmartRulesScreen()),
               ),
               const Divider(height: 1),
               ListTile(
