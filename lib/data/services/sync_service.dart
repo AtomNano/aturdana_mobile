@@ -369,7 +369,7 @@ class SyncService {
 
       // 4. Pull penuh dari Website & terapkan ke SQLite HP
       final pullData = await _pullFromServer(cfg, since: null);
-      final pullResult = await _applyPullToLocalDb(db, pullData);
+      final pullResult = await applyPullToLocalDb(db, pullData);
 
       final prefs = await SharedPreferences.getInstance();
       final syncedAt = (pullData['server_time'] as String?) ?? DateTime.now().toUtc().toIso8601String();
@@ -442,7 +442,7 @@ class SyncService {
 
       // 2. Pull perubahan terbaru dari Website
       final pullData = await _pullFromServer(cfg, since: cfg.lastSyncAt);
-      final pullResult = await _applyPullToLocalDb(db, pullData);
+      final pullResult = await applyPullToLocalDb(db, pullData);
 
       final prefs = await SharedPreferences.getInstance();
       final syncedAt = (pullData['server_time'] as String?) ?? DateTime.now().toUtc().toIso8601String();
@@ -530,7 +530,7 @@ class SyncService {
     return Map<String, dynamic>.from(body['data'] as Map);
   }
 
-  static Future<({int accountsCount, int transactionsCount})> _applyPullToLocalDb(
+  static Future<({int accountsCount, int transactionsCount})> applyPullToLocalDb(
     Database db,
     Map<String, dynamic> data,
   ) async {
@@ -588,7 +588,8 @@ class SyncService {
               'sync_uuid': uuid,
               'name': name,
               'type': type,
-              'is_default': 0,
+              'icon': 'category',
+              'color': type == 'income' ? '#10B981' : '#F97316',
               'updated_at': upd,
               'deleted_at': del,
               'is_dirty': 0,
@@ -657,7 +658,6 @@ class SyncService {
           'date': (t['date'] as String?) ?? DateTime.now().toIso8601String().substring(0, 10),
           'description': (t['description'] as String?) ?? '',
           'book_type': (t['book_type'] as String?) ?? 'personal',
-          'is_opname': (t['is_opname'] as num?)?.toInt() ?? 0,
           'updated_at': (t['updated_at'] as String?) ?? DateTime.now().toUtc().toIso8601String(),
           'deleted_at': t['deleted_at'] as String?,
           'is_dirty': 0,
@@ -678,7 +678,7 @@ class SyncService {
         if (uuid == null) continue;
         final row = {
           'name': (tg['name'] as String?) ?? 'Target',
-          'kind': (tg['kind'] as String?) ?? 'goal',
+          'kind': (tg['kind'] as String?) ?? 'saving',
           'target_amount': (tg['target_amount'] as num?)?.round() ?? 0,
           'current_amount': (tg['current_amount'] as num?)?.round() ?? 0,
           'deadline': tg['deadline'] as String?,
@@ -695,18 +695,22 @@ class SyncService {
         }
       }
 
-      // 5. Upsert debts & receivables
+      // 5. Upsert debts & receivables (mapping remaining_amount -> paid_amount, description -> notes)
       for (final raw in serverDebts) {
         final d = Map<String, dynamic>.from(raw as Map);
         final uuid = d['sync_uuid'] as String?;
         if (uuid == null) continue;
+        final totalAmt = (d['total_amount'] as num?)?.round() ?? 0;
+        final remAmt = (d['remaining_amount'] as num?)?.round() ?? totalAmt;
+        final paidAmt = (totalAmt - remAmt).clamp(0, totalAmt);
+        final rawStatus = (d['status'] as String?) ?? 'unpaid';
         final row = {
           'person_name': (d['person_name'] as String?) ?? 'Tanpa Nama',
-          'description': (d['description'] as String?) ?? '',
-          'total_amount': (d['total_amount'] as num?)?.round() ?? 0,
-          'remaining_amount': (d['remaining_amount'] as num?)?.round() ?? 0,
+          'notes': (d['description'] as String?) ?? '',
+          'total_amount': totalAmt,
+          'paid_amount': paidAmt,
           'due_date': d['due_date'] as String?,
-          'status': (d['status'] as String?) ?? 'unpaid',
+          'status': rawStatus == 'paid' ? 'paid' : 'open',
           'updated_at': (d['updated_at'] as String?) ?? DateTime.now().toUtc().toIso8601String(),
           'deleted_at': d['deleted_at'] as String?,
           'is_dirty': 0,
@@ -723,13 +727,17 @@ class SyncService {
         final r = Map<String, dynamic>.from(raw as Map);
         final uuid = r['sync_uuid'] as String?;
         if (uuid == null) continue;
+        final totalAmt = (r['total_amount'] as num?)?.round() ?? 0;
+        final remAmt = (r['remaining_amount'] as num?)?.round() ?? totalAmt;
+        final paidAmt = (totalAmt - remAmt).clamp(0, totalAmt);
+        final rawStatus = (r['status'] as String?) ?? 'unpaid';
         final row = {
           'person_name': (r['person_name'] as String?) ?? 'Tanpa Nama',
-          'description': (r['description'] as String?) ?? '',
-          'total_amount': (r['total_amount'] as num?)?.round() ?? 0,
-          'remaining_amount': (r['remaining_amount'] as num?)?.round() ?? 0,
+          'notes': (r['description'] as String?) ?? '',
+          'total_amount': totalAmt,
+          'paid_amount': paidAmt,
           'due_date': r['due_date'] as String?,
-          'status': (r['status'] as String?) ?? 'unpaid',
+          'status': rawStatus == 'paid' ? 'paid' : 'open',
           'updated_at': (r['updated_at'] as String?) ?? DateTime.now().toUtc().toIso8601String(),
           'deleted_at': r['deleted_at'] as String?,
           'is_dirty': 0,

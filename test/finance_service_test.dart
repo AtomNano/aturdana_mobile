@@ -79,6 +79,120 @@ KEMBALI          15.000
       expect(map['u1'], 7);
       expect(map['u2'], 'CREATE_NEW');
     });
+
+    test('applyPullToLocalDb upsert 7 tabel tanpa mismatch kolom SQLite', () async {
+      final db = await databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onCreate: (db, version) async {
+            await DatabaseHelper.createSchema(db);
+            await DatabaseHelper.seedDefaultCategories(db);
+          },
+        ),
+      );
+      final res = await SyncService.applyPullToLocalDb(db, {
+        'categories': [
+          {
+            'sync_uuid': 'cat-1',
+            'name': 'Kategori Server Baru',
+            'type': 'income',
+            'updated_at': '2026-12-26T04:50:59.000Z',
+            'deleted_at': null,
+          },
+        ],
+        'accounts': [
+          {
+            'sync_uuid': 'acc-1',
+            'name': 'BRI',
+            'type': 'bank',
+            'wallet_role': 'operational',
+            'book_type': 'personal',
+            'balance': 500000,
+            'held_balance': 0,
+            'exclude_from_total': 0,
+            'updated_at': '2026-12-26T04:50:59.000Z',
+            'deleted_at': null,
+          },
+        ],
+        'transactions': [
+          {
+            'sync_uuid': 'tx-1',
+            'account_sync_uuid': 'acc-1',
+            'category_sync_uuid': 'cat-1',
+            'type': 'income',
+            'amount': 150000,
+            'admin_fee': 0,
+            'date': '2026-12-26',
+            'description': 'Omset Web',
+            'book_type': 'personal',
+            'is_opname': 0,
+            'updated_at': '2026-12-26T04:50:59.000Z',
+            'deleted_at': null,
+          },
+        ],
+        'targets': [
+          {
+            'sync_uuid': 'tg-1',
+            'name': 'Dana Darurat',
+            'kind': 'emergency',
+            'target_amount': 10000000,
+            'current_amount': 2000000,
+            'deadline': '2027-06-01',
+            'status': 'active',
+            'updated_at': '2026-12-26T04:50:59.000Z',
+            'deleted_at': null,
+          },
+        ],
+        'debts': [
+          {
+            'sync_uuid': 'd-1',
+            'person_name': 'Budi',
+            'description': 'Pinjaman',
+            'total_amount': 500000,
+            'remaining_amount': 200000,
+            'due_date': '2027-01-15',
+            'status': 'partial',
+            'updated_at': '2026-12-26T04:50:59.000Z',
+            'deleted_at': null,
+          },
+        ],
+        'receivables': [
+          {
+            'sync_uuid': 'r-1',
+            'person_name': 'Andi',
+            'description': 'Tagihan',
+            'total_amount': 300000,
+            'remaining_amount': 0,
+            'due_date': '2027-01-10',
+            'status': 'paid',
+            'updated_at': '2026-12-26T04:50:59.000Z',
+            'deleted_at': null,
+          },
+        ],
+        'recurring_items': [
+          {
+            'sync_uuid': 'rec-1',
+            'title': 'WiFi Rumah',
+            'type': 'expense',
+            'book_type': 'personal',
+            'amount': 300000,
+            'account_sync_uuid': 'acc-1',
+            'category_sync_uuid': 'cat-1',
+            'day_of_month': 20,
+            'last_executed_ym': '2026-12',
+            'is_active': 1,
+            'updated_at': '2026-12-26T04:50:59.000Z',
+            'deleted_at': null,
+          },
+        ],
+      });
+      expect(res.accountsCount, 1);
+      expect(res.transactionsCount, 1);
+      final debts = await db.query('debts', where: 'sync_uuid = ?', whereArgs: ['d-1']);
+      expect(debts.first['paid_amount'], 300000);
+      await db.close();
+    });
   });
 
   group('FinanceService ACID Ledger & Backup/Restore', () {

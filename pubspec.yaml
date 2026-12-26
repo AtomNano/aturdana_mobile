@@ -1,7 +1,7 @@
 name: atur_dana_mobile
 description: "AturDana Mobile — Personal Finance Local-First untuk Android."
 publish_to: 'none'
-version: 1.7.1+14
+version: 1.7.2+15
 
 environment:
   sdk: ^3.14.3
