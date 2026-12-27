@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../data/models/models.dart';
 import '../data/services/finance_service.dart';
+import '../data/services/reconcile_log_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
+import '../widgets/reconcile_history_sheet.dart';
 import '../widgets/rupiah_input_field.dart';
 import '../widgets/transaction_sheet.dart';
 
@@ -20,9 +23,17 @@ class _AccountDetailScreenState extends State<AccountDetailScreen> {
   int _month = DateTime.now().month;
   int _year = DateTime.now().year;
   bool _allPeriods = false;
+  final _searchCtrl = TextEditingController();
+  String _searchQuery = '';
 
   AccountDetailStats? _stats;
   bool _loading = true;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -156,6 +167,237 @@ class _AccountDetailScreenState extends State<AccountDetailScreen> {
     );
   }
 
+  Future<void> _openDuplicateFinder(AccountModel acc) async {
+    final allTxs = await FinanceService.instance.getTransactions(
+      accountId: acc.id,
+      limit: 5000,
+    );
+    final groups = ReconcileLogService.findDuplicateGroups(allTxs);
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.8,
+          ),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            decoration: BoxDecoration(
+              color: AppColors.cardBg(ctx),
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.cardBorder(ctx),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Cek Duplikat · ${acc.name} (${groups.length} grup)',
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.titleText(ctx),
+                    ),
+                  ),
+                  Text(
+                    'Pasangan transaksi dengan tanggal, jenis, dan nominal identik.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.mutedText(ctx),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (groups.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 28),
+                      child: Center(
+                        child: Text(
+                          'Bersih! Tidak ditemukan transaksi duplikat pada dompet ${acc.name} ✓',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.income,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: groups.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
+                        itemBuilder: (_, gi) {
+                          final g = groups[gi];
+                          return Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColors.subtleBg(ctx),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: AppColors.warning.withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${g.date} · ${RupiahFormatter.format(g.amount)} (${g.transactions.length}×)',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.warning,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                ...g.transactions.map((tx) => ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      title: Text(
+                                        tx.categoryName ?? tx.type,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        tx.description.isEmpty
+                                            ? '(tanpa catatan)'
+                                            : tx.description,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                      trailing: IconButton(
+                                        icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          color: AppColors.expense,
+                                          size: 20,
+                                        ),
+                                        tooltip: 'Hapus transaksi ini',
+                                        onPressed: () async {
+                                          if (tx.id == null) return;
+                                          await FinanceService.instance
+                                              .deleteTransaction(tx.id!);
+                                          setSheet(() {
+                                            g.transactions.remove(tx);
+                                            if (g.transactions.length < 2) {
+                                              groups.remove(g);
+                                            }
+                                          });
+                                          _load();
+                                        },
+                                      ),
+                                    )),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _copyAuditSummary(
+    AccountDetailStats stats,
+    String periodLabel,
+  ) async {
+    final acc = stats.account;
+    final opnames = stats.transactions.where((t) {
+      final d = t.description.toLowerCase();
+      final c = (t.categoryName ?? '').toLowerCase();
+      return d.contains('opname') || c.contains('selisih') || c.contains('opname');
+    }).toList();
+
+    final buf = StringBuffer()
+      ..writeln('=== AUDIT SALDO DOMPET: ${acc.name} ($periodLabel) ===')
+      ..writeln('Saldo Tercatat Saat Ini : ${RupiahFormatter.format(acc.balance)}')
+      ..writeln('Saldo Awal Terdaftar    : ${RupiahFormatter.format(acc.initialBalance)}')
+      ..writeln('Total Masuk ($periodLabel) : +${RupiahFormatter.format(stats.totalIn)}')
+      ..writeln('Total Keluar ($periodLabel): -${RupiahFormatter.format(stats.totalOut)}')
+      ..writeln('Selisih Bersih          : ${RupiahFormatter.format(stats.netMutation)}')
+      ..writeln('Jumlah Transaksi        : ${stats.transactions.length} baris');
+
+    if (opnames.isNotEmpty) {
+      buf.writeln('\n--- Transaksi Opname / Selisih Kas (${opnames.length}) ---');
+      for (final o in opnames) {
+        buf.writeln(
+          '- ${o.date} | ${o.type == 'income' ? '+' : '-'}${RupiahFormatter.format(o.amount)} | ${o.categoryName ?? '-'} | ${o.description}',
+        );
+      }
+    }
+
+    if (stats.expenseByCategory.isNotEmpty) {
+      buf.writeln('\n--- Top 5 Pengeluaran ---');
+      for (final c in stats.expenseByCategory.take(5)) {
+        buf.writeln('- ${c.categoryName}: ${RupiahFormatter.format(c.totalAmount)} (${c.percentage.toStringAsFixed(0)}%)');
+      }
+    }
+
+    await Clipboard.setData(ClipboardData(text: buf.toString()));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Ringkasan Audit Saldo berhasil disalin ke clipboard ✓'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteTransaction(TransactionModel tx) async {
+    if (tx.id == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus Transaksi Ini?'),
+        content: Text(
+          '${tx.categoryName ?? tx.type} · ${RupiahFormatter.format(tx.amount)}\n'
+          '${tx.date}${tx.description.isNotEmpty ? ' · ${tx.description}' : ''}\n\n'
+          'Saldo dompet akan otomatis dikembalikan secara ACID.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.expense),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await FinanceService.instance.deleteTransaction(tx.id!);
+      _load();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final stats = _stats;
@@ -164,23 +406,67 @@ class _AccountDetailScreenState extends State<AccountDetailScreen> {
         ? 'Semua Periode'
         : DateFormat('MMMM yyyy', 'id_ID').format(DateTime(_year, _month, 1));
 
+    final filteredTxs = (stats?.transactions ?? []).where((t) {
+      if (_searchQuery.trim().isEmpty) return true;
+      final q = _searchQuery.trim().toLowerCase();
+      return t.description.toLowerCase().contains(q) ||
+          (t.categoryName ?? '').toLowerCase().contains(q) ||
+          t.date.contains(q) ||
+          t.amount.toString().contains(q);
+    }).toList();
+
     return Scaffold(
       appBar: AppBar(
         title: Text(acc?.name ?? 'Detail Rekening'),
         actions: [
-          if (acc != null)
-            TextButton.icon(
-              onPressed: () => _openOpname(acc),
-              icon: const Icon(Icons.tune_rounded,
-                  size: 17, color: AppColors.primary),
-              label: const Text(
-                'Opname',
-                style: TextStyle(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w700,
-                ),
+          if (acc != null) ...[
+            IconButton(
+              icon: const Icon(Icons.history_rounded, size: 20),
+              tooltip: 'Riwayat Impor/Opname & Undo (Ctrl+Z)',
+              onPressed: () => ReconcileHistorySheet.show(
+                context,
+                accountId: acc.id,
+                accountName: acc.name,
+                onChanged: _load,
               ),
             ),
+            IconButton(
+              icon: const Icon(Icons.tune_rounded,
+                  size: 20, color: AppColors.primary),
+              tooltip: 'Opname Cepat',
+              onPressed: () => _openOpname(acc),
+            ),
+            PopupMenuButton<String>(
+              onSelected: (v) {
+                if (v == 'dup') _openDuplicateFinder(acc);
+                if (v == 'audit' && stats != null) {
+                  _copyAuditSummary(stats, periodLabel);
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'dup',
+                  child: Row(
+                    children: [
+                      Icon(Icons.content_copy_rounded, size: 18),
+                      SizedBox(width: 8),
+                      Text('Cek & Bersihkan Duplikat'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'audit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.assignment_outlined, size: 18),
+                      SizedBox(width: 8),
+                      Text('Salin Ringkasan Audit Saldo'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
       body: _loading || stats == null || acc == null
@@ -417,51 +703,102 @@ class _AccountDetailScreenState extends State<AccountDetailScreen> {
                         ),
                       ),
                     )
-                  else
-                    Card(
-                      child: Column(
-                        children: stats.transactions.map((t) {
-                          final isIncoming = t.type == 'income' ||
-                              (t.type == 'transfer' &&
-                                  t.toAccountId == acc.id);
-                          final color = isIncoming
-                              ? AppColors.income
-                              : AppColors.expense;
-                          final sign = isIncoming ? '+' : '-';
-                          final amt = (t.type == 'transfer' &&
-                                  t.accountId == acc.id)
-                              ? t.amount + t.adminFee
-                              : t.amount;
-                          final title = t.type == 'transfer'
-                              ? (t.accountId == acc.id
-                                  ? 'Transfer ke ${t.toAccountName ?? '-'}'
-                                  : 'Transfer dari ${t.accountName ?? '-'}')
-                              : (t.categoryName ?? 'Transaksi');
-
-                          return ListTile(
-                            dense: true,
-                            onTap: () => _editTransaction(t),
-                            title: Text(title,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700, fontSize: 13)),
-                            subtitle: Text(
-                              '${t.date}${t.description.isNotEmpty ? ' · ${t.description}' : ''}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11.5),
-                            ),
-                            trailing: Text(
-                              '$sign${RupiahFormatter.format(amt)}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 13,
-                                color: color,
-                              ),
-                            ),
-                          );
-                        }).toList(),
+                  else ...[
+                    TextField(
+                      controller: _searchCtrl,
+                      onChanged: (v) => setState(() => _searchQuery = v),
+                      decoration: InputDecoration(
+                        hintText: 'Cari transaksi (mis. Yolla, Selisih, QRIS)...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                        suffixIcon: _searchQuery.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  setState(() => _searchQuery = '');
+                                },
+                              )
+                            : null,
+                        isDense: true,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    Card(
+                      child: filteredTxs.isEmpty
+                          ? const Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Center(
+                                child: Text(
+                                  'Tidak ada transaksi cocok dengan pencarian.',
+                                  style: TextStyle(fontSize: 12.5),
+                                ),
+                              ),
+                            )
+                          : Column(
+                              children: filteredTxs.map((t) {
+                                final isIncoming = t.type == 'income' ||
+                                    (t.type == 'transfer' &&
+                                        t.toAccountId == acc.id);
+                                final color = isIncoming
+                                    ? AppColors.income
+                                    : AppColors.expense;
+                                final sign = isIncoming ? '+' : '-';
+                                final amt = (t.type == 'transfer' &&
+                                        t.accountId == acc.id)
+                                    ? t.amount + t.adminFee
+                                    : t.amount;
+                                final title = t.type == 'transfer'
+                                    ? (t.accountId == acc.id
+                                        ? 'Transfer ke ${t.toAccountName ?? '-'}'
+                                        : 'Transfer dari ${t.accountName ?? '-'}')
+                                    : (t.categoryName ?? 'Transaksi');
+
+                                return ListTile(
+                                  dense: true,
+                                  onTap: () => _editTransaction(t),
+                                  onLongPress: () => _deleteTransaction(t),
+                                  title: Text(title,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13)),
+                                  subtitle: Text(
+                                    '${t.date}${t.description.isNotEmpty ? ' · ${t.description}' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        '$sign${RupiahFormatter.format(amt)}',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13,
+                                          color: color,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 28,
+                                          minHeight: 28,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 16,
+                                          color: Colors.blueGrey,
+                                        ),
+                                        tooltip: 'Hapus transaksi',
+                                        onPressed: () => _deleteTransaction(t),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                    ),
+                  ],
                 ],
               ),
             ),

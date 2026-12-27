@@ -30,7 +30,7 @@ class DatabaseHelper {
     final fullPath = p.join(dbPath, 'aturdana_local_v1.db');
     return openDatabase(
       fullPath,
-      version: 5,
+      version: 6,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -51,8 +51,30 @@ class DatabaseHelper {
         if (oldVersion < 5) {
           await _upgradeToV5(db);
         }
+        if (oldVersion < 6) {
+          await _createReconcileLogsTable(db);
+        }
       },
     );
+  }
+
+  static Future<void> _createReconcileLogsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS reconcile_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL,
+        account_name TEXT NOT NULL,
+        action_type TEXT NOT NULL,
+        file_name TEXT NOT NULL DEFAULT '',
+        tx_count INTEGER NOT NULL DEFAULT 0,
+        tx_ids_json TEXT NOT NULL DEFAULT '[]',
+        balance_before INTEGER NOT NULL DEFAULT 0,
+        balance_after INTEGER NOT NULL DEFAULT 0,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        undone_at TEXT
+      )
+    ''');
   }
 
   static Future<void> _upgradeToV5(Database db) async {
@@ -315,6 +337,7 @@ class DatabaseHelper {
     await _createMasterRelationTables(db);
     await _createDebtPaymentsTable(db);
     await _createSmartRulesTable(db);
+    await _createReconcileLogsTable(db);
 
     await db.execute(
       'CREATE INDEX idx_tx_date ON transactions(date DESC, id DESC)',

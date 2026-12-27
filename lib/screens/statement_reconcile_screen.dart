@@ -6,10 +6,12 @@ import 'package:flutter/material.dart';
 import '../data/models/models.dart';
 import '../data/services/db_account_helper.dart';
 import '../data/services/finance_service.dart';
+import '../data/services/reconcile_log_service.dart';
 import '../data/services/smart_rule_service.dart';
 import '../data/services/statement_parser_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
+import '../widgets/reconcile_history_sheet.dart';
 import 'smart_rules_screen.dart';
 
 class StatementReconcileScreen extends StatefulWidget {
@@ -33,6 +35,7 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
 
   String? _fileName;
   ParsedStatementResult? _parsed;
+  List<TransactionModel> _overlappingOpnameTxs = [];
   String _rowFilter = 'all'; // all | new | duplicate
   bool _loading = true;
   bool _busy = false;
@@ -178,6 +181,27 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
       limit: 5000,
     );
     StatementParserService.markExistingDuplicates(result.rows, existing);
+
+    // Deteksi transaksi Opname / Selisih Kas lama di rentang tanggal PDF (risiko potong ganda!)
+    String? minDate;
+    String? maxDate;
+    for (final r in result.rows) {
+      if (minDate == null || r.date.compareTo(minDate) < 0) minDate = r.date;
+      if (maxDate == null || r.date.compareTo(maxDate) > 0) maxDate = r.date;
+    }
+    _overlappingOpnameTxs = existing.where((tx) {
+      final desc = tx.description.toLowerCase();
+      final cat = (tx.categoryName ?? '').toLowerCase();
+      final isOpname = desc.contains('[opname]') ||
+          desc.contains('opname') ||
+          cat.contains('selisih') ||
+          cat.contains('opname');
+      if (!isOpname) return false;
+      if (minDate != null && maxDate != null) {
+        return tx.date.compareTo(minDate) >= 0 && tx.date.compareTo(maxDate) <= 0;
+      }
+      return true;
+    }).toList();
 
     // Fase 1: Terapkan Aturan Pintar (Smart Rules) milik pengguna
     final rules = await SmartRuleService.instance.getRules(activeOnly: true);
@@ -555,6 +579,68 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
     }
   }
 
+  Future<void> _cancelOverlappingOpnames() async {
+    if (_overlappingOpnameTxs.isEmpty) return;
+    final total = _overlappingOpnameTxs.fold<int>(0, (s, t) => s + t.amount);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Batalkan Opname / Selisih Lama?'),
+        content: Text(
+          'Ditemukan ${_overlappingOpnameTxs.length} transaksi Opname / Selisih Kas (total ${RupiahFormatter.format(total)}) pada rentang tanggal PDF ini.\n\n'
+          'Membatalkan opname lama sebelum mengimpor mutasi PDF mencegah saldo terpotong 2 kali.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.expense),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Ya, Batalkan Opname Lama'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    setState(() => _busy = true);
+    try {
+      for (final tx in _overlappingOpnameTxs) {
+        if (tx.id != null) {
+          await FinanceService.instance.deleteTransaction(tx.id!);
+        }
+      }
+      await _loadMaster();
+      if (_parsed != null) await _rematchDuplicates(_parsed!);
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Opname lama dibatalkan & saldo dikembalikan ✓'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openHistorySheet() async {
+    final acc = _selectedAccount;
+    await ReconcileHistorySheet.show(
+      context,
+      accountId: acc?.id,
+      accountName: acc?.name,
+      onChanged: () async {
+        await _loadMaster();
+        if (_parsed != null) await _rematchDuplicates(_parsed!);
+        if (mounted) setState(() {});
+      },
+    );
+  }
+
   Future<void> _importSelectedRows() async {
     final acc = _selectedAccount;
     final parsed = _parsed;
@@ -591,7 +677,10 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
 
     setState(() => _busy = true);
     try {
-      int imported = 0;
+      final balanceBefore = acc.balance;
+      final createdTxIds = <int>[];
+      int netDelta = 0;
+
       for (final row in selectedRows) {
         if (row.isAbsorbedAdminFee) continue;
         final isTransfer =
@@ -602,7 +691,7 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                 (row.type == 'income'
                     ? _defaultIncomeCatId
                     : _defaultExpenseCatId));
-        await FinanceService.instance.addTransaction(
+        final txId = await FinanceService.instance.addTransaction(
           accountId: acc.id!,
           toAccountId: isTransfer ? row.suggestedTransferAccountId : null,
           categoryId: catId,
@@ -613,7 +702,27 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
           date: row.date,
           description: row.description,
         );
-        imported++;
+        createdTxIds.add(txId);
+        if (isTransfer) {
+          netDelta -= (row.amount + row.pairedAdminFee);
+        } else if (row.type == 'income') {
+          netDelta += row.amount;
+        } else {
+          netDelta -= row.amount;
+        }
+      }
+
+      if (createdTxIds.isNotEmpty) {
+        await ReconcileLogService.instance.recordLog(
+          accountId: acc.id!,
+          accountName: acc.name,
+          actionType: parsed.sourceType == 'csv' ? 'import_csv' : 'import_pdf',
+          fileName: _fileName ?? parsed.bankLabel,
+          txIds: createdTxIds,
+          balanceBefore: balanceBefore,
+          balanceAfter: balanceBefore + netDelta,
+          note: 'Impor ${createdTxIds.length} mutasi ${parsed.bankLabel}',
+        );
       }
 
       await _loadMaster();
@@ -623,7 +732,11 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '$imported mutasi berhasil diimpor ke ${acc.name}! Saldo dompet terbarui otomatis ✓',
+            '${createdTxIds.length} mutasi berhasil diimpor ke ${acc.name} ✓',
+          ),
+          action: SnackBarAction(
+            label: 'Riwayat / Undo',
+            onPressed: _openHistorySheet,
           ),
         ),
       );
@@ -657,6 +770,11 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
       appBar: AppBar(
         title: const Text('Opname & Import PDF / CSV'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.history_rounded),
+            tooltip: 'Riwayat & Undo (Ctrl+Z)',
+            onPressed: _openHistorySheet,
+          ),
           IconButton(
             icon: const Icon(Icons.auto_awesome_rounded),
             tooltip: 'Kelola Aturan Pintar',
@@ -769,7 +887,9 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                             label: Text(
                               _fileName == null
                                   ? 'Pilih File PDF e-Statement / CSV'
-                                  : 'Ganti File ($_fileName)',
+                                  : 'Ganti File: $_fileName',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ),
@@ -826,6 +946,150 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                                       : AppColors.expense,
                             ),
                             const SizedBox(height: 10),
+                            // Simulasi saldo setelah impor mutasi terpilih
+                            Builder(
+                              builder: (_) {
+                                int selectedDelta = 0;
+                                int effCount = 0;
+                                for (final r in allRows) {
+                                  if (!r.selected || r.isAbsorbedAdminFee) {
+                                    continue;
+                                  }
+                                  effCount++;
+                                  if (r.importAsTransfer &&
+                                      r.suggestedTransferAccountId != null) {
+                                    selectedDelta -=
+                                        (r.amount + r.pairedAdminFee);
+                                  } else if (r.type == 'income') {
+                                    selectedDelta += r.amount;
+                                  } else {
+                                    selectedDelta -= r.amount;
+                                  }
+                                }
+                                if (effCount == 0) {
+                                  return const SizedBox.shrink();
+                                }
+                                final estimatedAfter =
+                                    acc.balance + selectedDelta;
+                                final isNegative = estimatedAfter < 0;
+                                final matchesPdf = parsed.closingBalance !=
+                                        null &&
+                                    estimatedAfter == parsed.closingBalance!;
+                                return Container(
+                                  width: double.infinity,
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: (isNegative
+                                            ? AppColors.expense
+                                            : (matchesPdf
+                                                ? AppColors.income
+                                                : AppColors.warning))
+                                        .withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: (isNegative
+                                              ? AppColors.expense
+                                              : (matchesPdf
+                                                  ? AppColors.income
+                                                  : AppColors.warning))
+                                          .withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      _StatRow(
+                                        'Estimasi Saldo Setelah Impor ($effCount tx)',
+                                        RupiahFormatter.format(estimatedAfter),
+                                        valueColor: isNegative
+                                            ? AppColors.expense
+                                            : (matchesPdf
+                                                ? AppColors.income
+                                                : AppColors.primary),
+                                      ),
+                                      if (isNegative) ...[
+                                        const SizedBox(height: 4),
+                                        const Text(
+                                          '⚠️ Peringatan: Estimasi saldo menjadi MINUS! Periksa apakah ada transaksi Opname/Selisih Kas lama atau mutasi dobel sebelum klik Impor.',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.expense,
+                                          ),
+                                        ),
+                                      ] else if (matchesPdf) ...[
+                                        const SizedBox(height: 4),
+                                        const Text(
+                                          '✓ Estimasi saldo 100% cocok dengan Saldo Akhir di PDF!',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.income,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                            if (_overlappingOpnameTxs.isNotEmpty) ...[
+                              Container(
+                                width: double.infinity,
+                                margin: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: AppColors.expense.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: AppColors.expense.withValues(alpha: 0.4),
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '⚠️ Terdeteksi ${_overlappingOpnameTxs.length} Opname / Selisih Kas Lama di Periode Ini',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.expense,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      'Total ${RupiahFormatter.format(_overlappingOpnameTxs.fold<int>(0, (s, t) => s + t.amount))}. Jika tetap mengimpor PDF tanpa membatalkan opname lama, saldo bisa terpotong 2 kali.',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: AppColors.titleText(context),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: AppColors.expense,
+                                        ),
+                                        onPressed: _busy
+                                            ? null
+                                            : _cancelOverlappingOpnames,
+                                        icon: const Icon(
+                                          Icons.delete_sweep_outlined,
+                                          size: 16,
+                                        ),
+                                        label: const Text(
+                                          'Batalkan Opname Lama Dulu',
+                                          style: TextStyle(fontSize: 12),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                             SizedBox(
                               width: double.infinity,
                               child: OutlinedButton.icon(

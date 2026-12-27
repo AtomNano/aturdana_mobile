@@ -35,13 +35,71 @@ class _MainShellState extends State<MainShell> {
   String _bookType = 'all'; // all, personal, business, custodial
   int _refreshToken = 0;
   List<LocalNotificationItem> _notifications = [];
+  bool _syncConnected = false;
+  bool _syncMerged = false;
+  int _syncPendingCount = 0;
+  bool _syncingNow = false;
 
   @override
   void initState() {
     super.initState();
     _loadNotifications();
+    _loadSyncBadge();
     _silentCheckUpdate();
     _silentAutoSync();
+  }
+
+  Future<void> _loadSyncBadge() async {
+    try {
+      final cfg = await SyncService.getConfig();
+      final pending =
+          cfg.isConnected ? await SyncService.getPendingDirtyCount() : 0;
+      if (mounted) {
+        setState(() {
+          _syncConnected = cfg.isConnected;
+          _syncMerged = cfg.initialMerged;
+          _syncPendingCount = pending;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _onTapHeaderSync() async {
+    if (_syncingNow) return;
+    if (!_syncConnected || !_syncMerged) {
+      await _pushPage(SyncScreen(onDataSynced: _triggerRefresh));
+      return;
+    }
+    setState(() => _syncingNow = true);
+    try {
+      final res = await SyncService.syncNow(silent: false);
+      if (!mounted) return;
+      setState(() => _refreshToken++);
+      await _loadNotifications();
+      await _loadSyncBadge();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res == null
+                ? 'Data sudah tersinkron ✓'
+                : 'Tersinkron! Dikirim: ${res.pushedTransactions} · Ditarik: ${res.pulledTransactions} ✓',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Sync gagal (tetap aman offline): ${e.toString().replaceFirst('Exception: ', '')}',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _syncingNow = false);
+    }
   }
 
   Future<void> _silentAutoSync() async {
@@ -54,6 +112,7 @@ class _MainShellState extends State<MainShell> {
         setState(() => _refreshToken++);
         _loadNotifications();
       }
+      await _loadSyncBadge();
     } catch (_) {
       // Offline / server mati -> tetap jalan 100% lokal tanpa gangguan
     }
@@ -81,6 +140,7 @@ class _MainShellState extends State<MainShell> {
   void _triggerRefresh() {
     setState(() => _refreshToken++);
     _loadNotifications();
+    _loadSyncBadge();
     _triggerBackgroundPush();
   }
 
@@ -89,6 +149,7 @@ class _MainShellState extends State<MainShell> {
       final cfg = await SyncService.getConfig();
       if (!cfg.isConnected || !cfg.initialMerged || !cfg.autoSyncEnabled) return;
       await SyncService.syncNow(silent: true);
+      await _loadSyncBadge();
     } catch (_) {}
   }
 
@@ -368,6 +429,56 @@ class _MainShellState extends State<MainShell> {
             color: isDark ? Colors.amber : AppColors.textMuted,
             tooltip: 'Ganti Tema Gelap / Terang',
             onTap: () => ThemeController.instance.toggle(),
+          ),
+          const SizedBox(width: 6),
+          // Indikator Status Sync 1-Klik
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              _HeaderIconBtn(
+                icon: _syncingNow
+                    ? Icons.sync_rounded
+                    : (!_syncConnected
+                        ? Icons.cloud_off_rounded
+                        : (_syncPendingCount > 0
+                            ? Icons.cloud_upload_rounded
+                            : Icons.cloud_done_rounded)),
+                color: !_syncConnected
+                    ? AppColors.textMuted
+                    : (_syncPendingCount > 0
+                        ? AppColors.primary
+                        : AppColors.income),
+                tooltip: !_syncConnected
+                    ? 'Hubungkan Sinkronisasi Website'
+                    : (_syncPendingCount > 0
+                        ? '$_syncPendingCount perubahan belum tersinkron (ketuk untuk sync)'
+                        : 'Tersinkron ke Website (ketuk untuk sync)'),
+                onTap: _onTapHeaderSync,
+              ),
+              if (_syncConnected && _syncPendingCount > 0)
+                Positioned(
+                  right: -2,
+                  top: -2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4.5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '$_syncPendingCount',
+                      style: const TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(width: 6),
           // Lonceng Notifikasi Lokal persis header website

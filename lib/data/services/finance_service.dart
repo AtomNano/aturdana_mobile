@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import '../db/database_helper.dart';
 import '../models/models.dart';
+import 'reconcile_log_service.dart';
 
 class FinancialHealthScore {
   final int score; // 0 - 100
@@ -234,7 +235,7 @@ class FinanceService {
     final opnameCat = cats.where((c) => c.name.toLowerCase().contains('opname')).firstOrNull ??
         cats.firstOrNull;
 
-    await addTransaction(
+    final txId = await addTransaction(
       accountId: account.id!,
       categoryId: opnameCat?.id,
       type: type,
@@ -242,6 +243,15 @@ class FinanceService {
       bookType: account.bookType,
       date: DateTime.now().toIso8601String().substring(0, 10),
       description: '[Opname] $note',
+    );
+    await ReconcileLogService.instance.recordLog(
+      accountId: account.id!,
+      accountName: account.name,
+      actionType: 'opname',
+      txIds: [txId],
+      balanceBefore: account.balance,
+      balanceAfter: actualPhysicalBalance,
+      note: note,
     );
   }
 

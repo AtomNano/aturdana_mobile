@@ -3,6 +3,7 @@ import 'package:atur_dana_mobile/data/models/models.dart';
 import 'package:atur_dana_mobile/data/services/app_updater_service.dart';
 import 'package:atur_dana_mobile/data/services/finance_service.dart';
 import 'package:atur_dana_mobile/data/services/receipt_scanner_service.dart';
+import 'package:atur_dana_mobile/data/services/reconcile_log_service.dart';
 import 'package:atur_dana_mobile/data/services/statement_parser_service.dart';
 import 'package:atur_dana_mobile/data/services/sync_service.dart';
 import 'package:atur_dana_mobile/utils/rupiah_formatter.dart';
@@ -360,6 +361,49 @@ Tanggal,Uraian,Debet,Kredit,Saldo
       expect(accounts.firstWhere((a) => a.id == acc1).balance, 1250000);
       expect(accounts.firstWhere((a) => a.id == acc2).balance, 425000);
       expect(await svc.getTotalSumBalance(), 1675000);
+
+      // Uji ReconcileLogService Undo (Ctrl+Z) 1-klik: impor 2 tx lalu Undo -> saldo kembali 100% ke 1.250.000
+      final t1 = await svc.addTransaction(
+        accountId: acc1,
+        categoryId: cats.first.id,
+        type: 'expense',
+        amount: 50000,
+        date: '2026-12-27',
+        description: 'Impor PDF #1',
+      );
+      final t2 = await svc.addTransaction(
+        accountId: acc1,
+        categoryId: cats.first.id,
+        type: 'expense',
+        amount: 50000,
+        date: '2026-12-27',
+        description: 'Impor PDF #2 (duplikat)',
+      );
+      accounts = await svc.getAccounts();
+      expect(accounts.firstWhere((a) => a.id == acc1).balance, 1150000);
+
+      // Uji Duplicate Finder mendeteksi pasangan (2026-12-27, expense, 50000)
+      final acc1Txs = await svc.getTransactions(accountId: acc1);
+      final dupGroups = ReconcileLogService.findDuplicateGroups(acc1Txs);
+      expect(dupGroups.length, 1);
+      expect(dupGroups.first.transactions.length, 2);
+
+      // Catat log & jalankan Undo (Ctrl+Z) -> saldo kembali persis ke 1.250.000!
+      await ReconcileLogService.instance.recordLog(
+        accountId: acc1,
+        accountName: 'BCA Utama',
+        actionType: 'import_pdf',
+        fileName: 'bri_dec.pdf',
+        txIds: [t1, t2],
+        balanceBefore: 1250000,
+        balanceAfter: 1150000,
+      );
+      final logs = await ReconcileLogService.instance.getLogs(accountId: acc1);
+      expect(logs.length, 1);
+      final reverted = await ReconcileLogService.instance.undoLog(logs.first);
+      expect(reverted, 2);
+      accounts = await svc.getAccounts();
+      expect(accounts.firstWhere((a) => a.id == acc1).balance, 1250000);
 
       // Tes Backup JSON & Restore -> SUM(balance) tetap 100% identik
       final backupJson = await svc.exportBackupJsonString();
