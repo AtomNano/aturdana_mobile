@@ -8,6 +8,7 @@ import '../theme/app_theme.dart';
 import '../utils/rupiah_formatter.dart';
 import '../widgets/reconcile_history_sheet.dart';
 import '../widgets/rupiah_input_field.dart';
+import '../widgets/smart_opname_sheet.dart';
 import '../widgets/transaction_sheet.dart';
 
 class AccountDetailScreen extends StatefulWidget {
@@ -433,8 +434,12 @@ class _AccountDetailScreenState extends State<AccountDetailScreen> {
             IconButton(
               icon: const Icon(Icons.tune_rounded,
                   size: 20, color: AppColors.primary),
-              tooltip: 'Opname Cepat',
-              onPressed: () => _openOpname(acc),
+              tooltip: 'Opname Pintar (Split Tunai)',
+              onPressed: () => SmartOpnameSheet.show(
+                context,
+                account: acc,
+                onSaved: _load,
+              ),
             ),
             PopupMenuButton<String>(
               onSelected: (v) {

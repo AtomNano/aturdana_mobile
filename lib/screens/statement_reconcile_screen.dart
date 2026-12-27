@@ -36,6 +36,9 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
   String? _fileName;
   ParsedStatementResult? _parsed;
   List<TransactionModel> _overlappingOpnameTxs = [];
+  List<TransactionModel> _outsideBankTxs = [];
+  final Set<int> _outsideDeleteIds = {};
+  bool _replaceMode = false;
   String _rowFilter = 'all'; // all | new | duplicate
   bool _loading = true;
   bool _busy = false;
@@ -94,48 +97,66 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf', 'csv'],
+      allowMultiple: true,
       withData: true,
     );
     if (picked == null || picked.files.isEmpty) return;
 
-    final file = picked.files.first;
     setState(() => _busy = true);
     try {
-      Uint8List bytes;
-      if (file.bytes != null) {
-        bytes = file.bytes!;
-      } else if (file.path != null) {
-        bytes = await File(file.path!).readAsBytes();
-      } else {
+      final parsedList = <ParsedStatementResult>[];
+      String? lastPwd;
+
+      for (final file in picked.files) {
+        Uint8List bytes;
+        if (file.bytes != null) {
+          bytes = file.bytes!;
+        } else if (file.path != null) {
+          bytes = await File(file.path!).readAsBytes();
+        } else {
+          continue;
+        }
+
+        final ext = (file.extension ?? '').toLowerCase();
+        ParsedStatementResult single;
+
+        if (ext == 'pdf') {
+          try {
+            single = StatementParserService.parsePdfBytes(
+              bytes,
+              password: lastPwd,
+            );
+          } on PdfPasswordRequiredException {
+            if (!mounted) return;
+            final pwd = await _askPdfPasswordDialog();
+            if (pwd == null) {
+              setState(() => _busy = false);
+              return;
+            }
+            lastPwd = pwd;
+            single = StatementParserService.parsePdfBytes(bytes, password: pwd);
+          }
+        } else {
+          final text = utf8.decode(bytes, allowMalformed: true);
+          single = StatementParserService.parseCsvText(text);
+        }
+        parsedList.add(single);
+      }
+
+      if (parsedList.isEmpty) {
         throw Exception('Tidak dapat membaca isi file yang dipilih.');
       }
 
-      final ext = (file.extension ?? '').toLowerCase();
-      ParsedStatementResult result;
-
-      if (ext == 'pdf') {
-        try {
-          result = StatementParserService.parsePdfBytes(bytes);
-        } on PdfPasswordRequiredException {
-          if (!mounted) return;
-          final pwd = await _askPdfPasswordDialog();
-          if (pwd == null) {
-            setState(() => _busy = false);
-            return;
-          }
-          result = StatementParserService.parsePdfBytes(bytes, password: pwd);
-        }
-      } else {
-        final text = utf8.decode(bytes, allowMalformed: true);
-        result = StatementParserService.parseCsvText(text);
-      }
+      final result = StatementParserService.mergeMultipleStatements(parsedList);
 
       // Cocokkan dengan transaksi eksisting pada dompet terpilih agar anti-duplikat!
       await _rematchDuplicates(result);
 
       if (!mounted) return;
       setState(() {
-        _fileName = file.name;
+        _fileName = picked.files.length == 1
+            ? picked.files.first.name
+            : '${picked.files.length} file (${picked.files.first.name} + ...)';
         _parsed = result;
         _rowFilter = 'all';
       });
@@ -203,6 +224,15 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
       return true;
     }).toList();
 
+    // Deteksi catatan manual di HP yang TIDAK ada di mutasi PDF bank
+    _outsideBankTxs = StatementParserService.findManualTransactionsOutsideStatement(
+      parsedRows: result.rows,
+      existingAccountTxs: existing,
+    );
+    _outsideDeleteIds.removeWhere(
+      (id) => !_outsideBankTxs.any((t) => t.id == id),
+    );
+
     // Fase 1: Terapkan Aturan Pintar (Smart Rules) milik pengguna
     final rules = await SmartRuleService.instance.getRules(activeOnly: true);
     SmartRuleService.applyRulesToRows(
@@ -225,6 +255,13 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
       sourceAccount: acc,
       allAccounts: _accounts,
       otherAccountsTxs: allTxs,
+    );
+
+    // Fase 2b: Deteksi Tarik Tunai ATM -> Transfer Otomatis ke Dompet Tunai (+ admin ATM)
+    StatementParserService.detectAtmWithdrawalsToCash(
+      parsedRows: result.rows,
+      sourceAccount: acc,
+      allAccounts: _accounts,
     );
   }
 
@@ -627,6 +664,148 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
     }
   }
 
+  Future<void> _executeReplacePeriodImport(
+    AccountModel acc,
+    ParsedStatementResult parsed,
+  ) async {
+    final activeRows =
+        parsed.rows.where((r) => !r.isAbsorbedAdminFee).toList();
+    if (activeRows.isEmpty) return;
+
+    String minDate = activeRows.first.date;
+    String maxDate = activeRows.first.date;
+    for (final r in activeRows) {
+      if (r.date.compareTo(minDate) < 0) minDate = r.date;
+      if (r.date.compareTo(maxDate) > 0) maxDate = r.date;
+    }
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Replace Periode dengan PDF Bank?'),
+        content: Text(
+          'Dompet: ${acc.name}\n'
+          'Periode PDF: $minDate s/d $maxDate\n'
+          '• Opname/Selisih lama periode ini (${_overlappingOpnameTxs.length} tx) dibersihkan.\n'
+          '• Catatan di luar PDF yang ditandai hapus (${_outsideDeleteIds.length} tx) dihapus.\n'
+          '• Mutasi periode ini diganti bersih dengan ${activeRows.length} baris resmi dari PDF.\n\n'
+          'Semua aksi tercatat di Log & bisa di-Undo (Ctrl+Z).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Ya, Replace Sekarang'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    setState(() => _busy = true);
+    try {
+      final balanceBefore = acc.balance;
+      final existing = await FinanceService.instance.getTransactions(
+        accountId: acc.id!,
+        limit: 5000,
+      );
+      final outsideKeepIds = _outsideBankTxs
+          .where((t) => t.id != null && !_outsideDeleteIds.contains(t.id!))
+          .map((t) => t.id!)
+          .toSet();
+
+      // 1. Bersihkan transaksi lama pada rentang tanggal PDF (kecuali catatan manual luar bank yang dipertahankan)
+      for (final tx in existing) {
+        if (tx.id == null) continue;
+        if (tx.date.compareTo(minDate) < 0 || tx.date.compareTo(maxDate) > 0) {
+          continue;
+        }
+        if (outsideKeepIds.contains(tx.id!)) continue;
+        await FinanceService.instance.deleteTransaction(tx.id!);
+      }
+
+      // 2. Masukkan seluruh baris resmi dari PDF Bank secara ACID
+      final createdIds = <int>[];
+      for (final row in activeRows) {
+        final isTransfer =
+            row.importAsTransfer && row.suggestedTransferAccountId != null;
+        final catId = isTransfer
+            ? null
+            : (row.categoryId ??
+                (row.type == 'income'
+                    ? _defaultIncomeCatId
+                    : _defaultExpenseCatId));
+        final txId = await FinanceService.instance.addTransaction(
+          accountId: acc.id!,
+          toAccountId: isTransfer ? row.suggestedTransferAccountId : null,
+          categoryId: catId,
+          type: isTransfer ? 'transfer' : row.type,
+          amount: row.amount,
+          adminFee: isTransfer ? row.pairedAdminFee : 0,
+          bookType: row.bookType ?? acc.bookType,
+          date: row.date,
+          description: row.description,
+        );
+        createdIds.add(txId);
+      }
+
+      // 3. Jika PDF memiliki Saldo Akhir, selaraskan sisa selisih saldo awal (sebelum minDate) via Opname Murni
+      final updatedAccounts = await FinanceService.instance.getAccounts();
+      final freshAcc = updatedAccounts.firstWhere(
+        (a) => a.id == acc.id,
+        orElse: () => acc,
+      );
+      int finalBalance = freshAcc.balance;
+      if (parsed.closingBalance != null &&
+          freshAcc.balance != parsed.closingBalance!) {
+        await FinanceService.instance.opnameAccountBalance(
+          account: freshAcc,
+          actualPhysicalBalance: parsed.closingBalance!,
+          note: 'Penyelarasan saldo akhir PDF ${parsed.bankLabel} ($minDate..$maxDate)',
+        );
+        finalBalance = parsed.closingBalance!;
+      }
+
+      await ReconcileLogService.instance.recordLog(
+        accountId: acc.id!,
+        accountName: acc.name,
+        actionType: parsed.sourceType == 'csv' ? 'import_csv' : 'import_pdf',
+        fileName: _fileName ?? parsed.bankLabel,
+        txIds: createdIds,
+        balanceBefore: balanceBefore,
+        balanceAfter: finalBalance,
+        note: 'Replace Periode ($minDate s/d $maxDate) · ${createdIds.length} mutasi',
+      );
+
+      await _loadMaster();
+      await _rematchDuplicates(parsed);
+      if (!mounted) return;
+      setState(() => _replaceMode = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Replace Periode selesai! ${createdIds.length} mutasi resmi diterapkan & saldo ${acc.name} = ${RupiahFormatter.format(finalBalance)} ✓',
+          ),
+          action: SnackBarAction(
+            label: 'Riwayat / Undo',
+            onPressed: _openHistorySheet,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal Replace Periode: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _openHistorySheet() async {
     final acc = _selectedAccount;
     await ReconcileHistorySheet.show(
@@ -645,6 +824,11 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
     final acc = _selectedAccount;
     final parsed = _parsed;
     if (acc == null || parsed == null) return;
+
+    if (_replaceMode) {
+      await _executeReplacePeriodImport(acc, parsed);
+      return;
+    }
 
     final selectedRows = parsed.rows.where((r) => r.selected).toList();
     if (selectedRows.isEmpty) {
@@ -886,7 +1070,7 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                                 : const Icon(Icons.upload_file_rounded),
                             label: Text(
                               _fileName == null
-                                  ? 'Pilih File PDF e-Statement / CSV'
+                                  ? 'Pilih 1 atau Banyak File PDF / CSV (mis. Nov + Des)'
                                   : 'Ganti File: $_fileName',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -925,6 +1109,121 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                               ),
                             ),
                           const Divider(height: 18),
+                          // Pilihan Mode Impor: Tambah Baru vs Replace Periode PDF
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              ChoiceChip(
+                                label: const Text('➕ Tambah yg Baru',
+                                    style: TextStyle(fontSize: 11.5)),
+                                selected: !_replaceMode,
+                                onSelected: (_) =>
+                                    setState(() => _replaceMode = false),
+                              ),
+                              ChoiceChip(
+                                label: const Text('🔄 Replace Periode PDF',
+                                    style: TextStyle(fontSize: 11.5)),
+                                selected: _replaceMode,
+                                onSelected: (_) =>
+                                    setState(() => _replaceMode = true),
+                              ),
+                            ],
+                          ),
+                          if (_replaceMode) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: AppColors.transfer.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: AppColors.transfer.withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: const Text(
+                                'Mode Replace: mengganti seluruh mutasi pada periode PDF dengan data resmi bank + menyelaraskan saldo akhir otomatis (Opname lama dibersihkan).',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (_outsideBankTxs.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: AppColors.warning.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: AppColors.warning.withValues(alpha: 0.4),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '📝 ${_outsideBankTxs.length} Catatan Manual di Luar PDF Bank',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.warning,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Tercatat di HP pada periode ini namun tidak ada di mutasi bank. Centang jika ingin ikut dihapus saat Replace:',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: AppColors.mutedText(context),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  ..._outsideBankTxs.take(10).map((tx) {
+                                    final tid = tx.id;
+                                    final markedDel = tid != null &&
+                                        _outsideDeleteIds.contains(tid);
+                                    return CheckboxListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      controlAffinity:
+                                          ListTileControlAffinity.leading,
+                                      value: markedDel,
+                                      onChanged: tid == null
+                                          ? null
+                                          : (v) {
+                                              setState(() {
+                                                if (v == true) {
+                                                  _outsideDeleteIds.add(tid);
+                                                } else {
+                                                  _outsideDeleteIds.remove(tid);
+                                                }
+                                              });
+                                            },
+                                      title: Text(
+                                        '${tx.categoryName ?? tx.type} · ${RupiahFormatter.format(tx.amount)}',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        '${tx.date}${tx.description.isNotEmpty ? ' · ${tx.description}' : ''}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 10.5),
+                                      ),
+                                    );
+                                  }),
+                                ],
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
                           _StatRow(
                             'Saldo Aplikasi (${acc.name})',
                             RupiahFormatter.format(acc.balance),
@@ -1550,14 +1849,18 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                 ],
               ],
             ),
-      bottomNavigationBar: (parsed != null && selectedCount > 0)
+      bottomNavigationBar: (parsed != null && (_replaceMode || selectedCount > 0))
           ? SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                 child: ElevatedButton.icon(
                   onPressed: _busy ? null : _importSelectedRows,
-                  icon: const Icon(Icons.download_done_rounded),
-                  label: Text('Impor $selectedCount Mutasi Terpilih'),
+                  icon: Icon(_replaceMode
+                      ? Icons.sync_rounded
+                      : Icons.download_done_rounded),
+                  label: Text(_replaceMode
+                      ? 'Replace Periode (${allRows.where((r) => !r.isAbsorbedAdminFee).length} Mutasi Resmi)'
+                      : 'Impor $selectedCount Mutasi Terpilih'),
                 ),
               ),
             )

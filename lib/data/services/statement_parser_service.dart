@@ -1356,4 +1356,154 @@ class StatementParserService {
     }
     return findCat(RegExp(r'lain-?lain'));
   }
+
+  /// Gabungkan beberapa hasil parse PDF/CSV sekaligus (mis. November + Desember) menjadi 1 timeline bersih.
+  static ParsedStatementResult mergeMultipleStatements(
+    List<ParsedStatementResult> list,
+  ) {
+    if (list.length == 1) return list.first;
+
+    final seenKeys = <String>{};
+    final mergedRows = <StatementMutationRow>[];
+    String? accNo;
+    String bankLabel = list.first.bankLabel;
+    int? latestClosing;
+    String latestDate = '';
+
+    for (final st in list) {
+      accNo ??= st.accountNumber;
+      if (st.rows.isNotEmpty) {
+        final stMaxDate = st.rows
+            .map((r) => r.date)
+            .reduce((a, b) => a.compareTo(b) >= 0 ? a : b);
+        if (st.closingBalance != null &&
+            stMaxDate.compareTo(latestDate) >= 0) {
+          latestDate = stMaxDate;
+          latestClosing = st.closingBalance;
+        }
+      } else if (st.closingBalance != null && latestClosing == null) {
+        latestClosing = st.closingBalance;
+      }
+
+      for (final row in st.rows) {
+        final key =
+            '${row.date}|${row.time ?? ''}|${row.type}|${row.amount}|${row.description.trim().toLowerCase()}';
+        if (seenKeys.add(key)) {
+          mergedRows.add(row);
+        }
+      }
+    }
+
+    mergedRows.sort((a, b) {
+      final c = a.date.compareTo(b.date);
+      if (c != 0) return c;
+      return (a.time ?? '').compareTo(b.time ?? '');
+    });
+
+    latestClosing ??=
+        mergedRows.isNotEmpty ? mergedRows.last.runningBalance : null;
+    final period = mergedRows.isNotEmpty
+        ? '${mergedRows.first.date} s/d ${mergedRows.last.date} (${list.length} file)'
+        : '${list.length} file';
+
+    return ParsedStatementResult(
+      sourceType: list.first.sourceType,
+      bankLabel: bankLabel,
+      accountNumber: accNo,
+      period: period,
+      openingBalance: list.first.openingBalance,
+      closingBalance: latestClosing,
+      rows: mergedRows,
+    );
+  }
+
+  /// Deteksi penarikan tunai ATM (mis. ATMSTRPRM / TARIK TUNAI) di PDF Bank -> sarankan Transfer ke Dompet Tunai (+ admin ATM).
+  static void detectAtmWithdrawalsToCash({
+    required List<StatementMutationRow> parsedRows,
+    required AccountModel sourceAccount,
+    required List<AccountModel> allAccounts,
+  }) {
+    if (sourceAccount.type == 'cash') return;
+    final cashAcc = allAccounts
+        .where((a) => a.id != sourceAccount.id && a.type == 'cash')
+        .firstOrNull;
+    if (cashAcc == null) return;
+
+    final atmRegex = RegExp(
+      r'atmstrprm|tarik\s*tunai|cash\s*withdrawal|penarikan\s*atm|atm\s*wd',
+      caseSensitive: false,
+    );
+
+    for (int i = 0; i < parsedRows.length; i++) {
+      final row = parsedRows[i];
+      if (row.type != 'expense' ||
+          row.isAbsorbedAdminFee ||
+          row.suggestedTransferAccountId != null) {
+        continue;
+      }
+      if (row.amount < 20000 || !atmRegex.hasMatch(row.description)) continue;
+
+      row.suggestedTransferAccountId = cashAcc.id;
+      row.suggestedTransferAccountName = cashAcc.name;
+      row.importAsTransfer = !row.isDuplicate;
+
+      // Cek baris tepat sesudahnya apakah biaya admin tarik ATM (mis. ATMSTRPRM Rp 6.500 pada jam sama)
+      if (i + 1 < parsedRows.length) {
+        final next = parsedRows[i + 1];
+        if (!next.isAbsorbedAdminFee &&
+            next.type == 'expense' &&
+            next.date == row.date &&
+            next.amount > 0 &&
+            next.amount <= 15000 &&
+            atmRegex.hasMatch(next.description)) {
+          row.pairedAdminFee += next.amount;
+          next.isAbsorbedAdminFee = true;
+          next.selected = false;
+        }
+      }
+    }
+  }
+
+  /// Temukan catatan manual di HP dalam rentang tanggal PDF yang TIDAK ada di mutasi PDF bank.
+  static List<TransactionModel> findManualTransactionsOutsideStatement({
+    required List<StatementMutationRow> parsedRows,
+    required List<TransactionModel> existingAccountTxs,
+  }) {
+    if (parsedRows.isEmpty) return [];
+
+    String minDate = parsedRows.first.date;
+    String maxDate = parsedRows.first.date;
+    final pdfCounts = <String, int>{};
+
+    for (final r in parsedRows) {
+      if (r.date.compareTo(minDate) < 0) minDate = r.date;
+      if (r.date.compareTo(maxDate) > 0) maxDate = r.date;
+      final key = '${r.date}|${r.type}|${r.amount}';
+      pdfCounts[key] = (pdfCounts[key] ?? 0) + 1;
+    }
+
+    final outside = <TransactionModel>[];
+    for (final tx in existingAccountTxs) {
+      if (tx.date.compareTo(minDate) < 0 || tx.date.compareTo(maxDate) > 0) {
+        continue;
+      }
+      // Abaikan transaksi opname (sudah ditangani terpisah)
+      final desc = tx.description.toLowerCase();
+      final cat = (tx.categoryName ?? '').toLowerCase();
+      if (desc.contains('[opname]') ||
+          cat.contains('opname') ||
+          cat.contains('selisih kas')) {
+        continue;
+      }
+      final effectiveType = tx.type == 'income' ? 'income' : 'expense';
+      final key = '${tx.date}|$effectiveType|${tx.amount}';
+      final available = pdfCounts[key] ?? 0;
+      if (available > 0) {
+        pdfCounts[key] = available - 1;
+      } else {
+        outside.add(tx);
+      }
+    }
+    return outside;
+  }
 }

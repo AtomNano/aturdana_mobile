@@ -29,6 +29,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   List<MonthlyTrendPoint> _trend = [];
   List<CategoryBreakdownItem> _catBreakdown = [];
   List<AccountModel> _accounts = [];
+  List<AccountCashflowItem> _accountCashflows = [];
   List<TargetModel> _targets = [];
   List<DebtReceivableModel> _debts = [];
   List<DebtReceivableModel> _receivables = [];
@@ -70,6 +71,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
     final accounts =
         await FinanceService.instance.getAccounts(bookType: _bookType);
+    final accCashflows = await FinanceService.instance.getRealCashflowByAccount(
+      bookType: _bookType,
+      month: _month,
+      year: _year,
+    );
     final targets = await FinanceService.instance.getTargets();
     final debts = await FinanceService.instance.getDebtsOrReceivables('debt');
     final receivables =
@@ -94,6 +100,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       _trend = trend;
       _catBreakdown = catBreak;
       _accounts = accounts;
+      _accountCashflows = accCashflows;
       _targets = targets;
       _debts = debts;
       _receivables = receivables;
@@ -324,8 +331,100 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   const SizedBox(height: 8),
                   ExpenseDonutChart(
                     title: 'Distribusi Pengeluaran',
-                    subtitle: 'Periode $periodLabel',
+                    subtitle: 'Periode $periodLabel (bersih dari Opname)',
                     items: _catBreakdown,
+                  ),
+                  const SizedBox(height: 16),
+
+                  // ARUS KAS RIIL PER BANK / DOMPET (KEPUTUSAN FINANSIAL)
+                  _SectionHeading('Arus Kas Riil per Bank & Dompet'),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Menampilkan uang masuk & keluar nyata per rekening (bersih dari Opname & pindah saldo antar rekening sendiri).',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.mutedText(context),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: _accountCashflows.isEmpty
+                        ? const ListTile(
+                            title: Text(
+                              'Belum ada arus kas riil per dompet di periode ini.',
+                              style: TextStyle(fontSize: 12.5),
+                            ),
+                          )
+                        : Column(
+                            children: _accountCashflows.map((ac) {
+                              return ListTile(
+                                dense: true,
+                                title: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        ac.accountName,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      'Saldo: ${RupiahFormatter.format(ac.currentBalance)}',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.mutedText(context),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                subtitle: Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Text(
+                                            'Masuk: +${RupiahFormatter.format(ac.realIncome)}',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.income,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Text(
+                                            'Keluar: -${RupiahFormatter.format(ac.realExpense)}',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.expense,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (ac.topExpenseCategory != null) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Terbesar: ${ac.topExpenseCategory} (${RupiahFormatter.format(ac.topExpenseAmount)})',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: AppColors.mutedText(context),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
                   ),
                   const SizedBox(height: 16),
 

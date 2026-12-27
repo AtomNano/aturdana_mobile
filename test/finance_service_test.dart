@@ -272,6 +272,48 @@ Tanggal,Uraian,Debet,Kredit,Saldo
       expect(parsed.rows[1].amount, 20000);
       expect(parsed.closingBalance, 1758626);
     });
+
+    test('Multi-file merge Nov+Des deduplikasi & deteksi Tarik Tunai ATM -> Dompet Tunai', () {
+      const nov = '''
+28/11/26 10:00:00 Pembayaran QRIS KANTIN BERKAH 8888105 15,000.00 0.00 1,491,717.00
+01/12/26 07:52:42 Pembayaran QRIS KANTIN BERKAH 8888105 7,000.00 0.00 1,469,717.00
+''';
+      const des = '''
+01/12/26 07:52:42 Pembayaran QRIS KANTIN BERKAH 8888105 7,000.00 0.00 1,469,717.00
+10/12/26 09:52:12 ATMSTRPRM 08888 000331080 0322919598 8888292 175,000.00 0.00 812,325.00
+10/12/26 09:52:12 ATMSTRPRM 08888 000331080 0322919598 8888292 6,500.00 0.00 805,825.00
+''';
+      final merged = StatementParserService.mergeMultipleStatements([
+        StatementParserService.parseStatementText(nov),
+        StatementParserService.parseStatementText(des),
+      ]);
+      // Baris 01/12/26 yang dobel antar file otomatis ter-deduplikasi -> total 4 baris (bukan 5)
+      expect(merged.rows.length, 4);
+      expect(merged.rows.first.date, '2026-11-28');
+      expect(merged.closingBalance, 805825);
+
+      const bri = AccountModel(
+        id: 1, syncUuid: 'a1', name: 'BRI', type: 'bank',
+        walletRole: 'operational', bookType: 'personal',
+        initialBalance: 0, balance: 805825, updatedAt: '',
+      );
+      const cash = AccountModel(
+        id: 2, syncUuid: 'a2', name: 'Dompet Tunai', type: 'cash',
+        walletRole: 'operational', bookType: 'personal',
+        initialBalance: 0, balance: 100000, updatedAt: '',
+      );
+      StatementParserService.detectAtmWithdrawalsToCash(
+        parsedRows: merged.rows,
+        sourceAccount: bri,
+        allAccounts: const [bri, cash],
+      );
+      final atmRow = merged.rows.firstWhere((r) => r.amount == 175000);
+      final feeRow = merged.rows.firstWhere((r) => r.amount == 6500);
+      expect(atmRow.suggestedTransferAccountId, 2);
+      expect(atmRow.importAsTransfer, isTrue);
+      expect(atmRow.pairedAdminFee, 6500);
+      expect(feeRow.isAbsorbedAdminFee, isTrue);
+    });
   });
 
   group('FinanceService ACID Ledger & Backup/Restore', () {
@@ -402,6 +444,31 @@ Tanggal,Uraian,Debet,Kredit,Saldo
       expect(logs.length, 1);
       final reverted = await ReconcileLogService.instance.undoLog(logs.first);
       expect(reverted, 2);
+      accounts = await svc.getAccounts();
+      expect(accounts.firstWhere((a) => a.id == acc1).balance, 1250000);
+
+      // Uji Koreksi Akuntansi Opname: opname mengubah saldo, tapi TIDAK menambah monthIncome / monthExpense!
+      final beforeSummary = await svc.getDashboardSummary(
+        bookType: 'all',
+        referenceDate: DateTime(2026, 12, 20),
+      );
+      final acc1Model = accounts.firstWhere((a) => a.id == acc1);
+      await svc.opnameAccountBalance(
+        account: acc1Model,
+        actualPhysicalBalance: 1750000, // +500.000 opname
+        note: 'Koreksi opname',
+      );
+      final afterSummary = await svc.getDashboardSummary(
+        bookType: 'all',
+        referenceDate: DateTime(2026, 12, 20),
+      );
+      expect(afterSummary.monthIncome, beforeSummary.monthIncome);
+      expect(afterSummary.monthExpense, beforeSummary.monthExpense);
+      accounts = await svc.getAccounts();
+      expect(accounts.firstWhere((a) => a.id == acc1).balance, 1750000);
+      // Kembalikan ke 1.250.000 agar assertion Backup/Restore di bawah tetap konsisten
+      final opLogs = await ReconcileLogService.instance.getLogs(accountId: acc1);
+      await ReconcileLogService.instance.undoLog(opLogs.first);
       accounts = await svc.getAccounts();
       expect(accounts.firstWhere((a) => a.id == acc1).balance, 1250000);
 

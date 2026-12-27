@@ -52,6 +52,30 @@ class CategoryBreakdownItem {
   });
 }
 
+class AccountCashflowItem {
+  final int accountId;
+  final String accountName;
+  final String accountType;
+  final int currentBalance;
+  final int realIncome;
+  final int realExpense;
+  final String? topExpenseCategory;
+  final int topExpenseAmount;
+
+  const AccountCashflowItem({
+    required this.accountId,
+    required this.accountName,
+    required this.accountType,
+    required this.currentBalance,
+    required this.realIncome,
+    required this.realExpense,
+    this.topExpenseCategory,
+    this.topExpenseAmount = 0,
+  });
+
+  int get netCashflow => realIncome - realExpense;
+}
+
 class MomTrendInfo {
   final double? incomeChangePct; // null jika bulan lalu 0
   final double? expenseChangePct;
@@ -223,6 +247,96 @@ class FinanceService {
 
   /// Opname Cepat Berjejak: tidak menimpa saldo diam-diam,
   /// melainkan mencatat transaksi penyesuaian selisih agar riwayat tetap transparan.
+  static const String _notOpnameSql =
+      "LOWER(COALESCE(t.description, '')) NOT LIKE '%[opname]%' "
+      "AND LOWER(COALESCE(c.name, '')) NOT LIKE '%opname%' "
+      "AND LOWER(COALESCE(c.name, '')) NOT LIKE '%selisih kas%'";
+
+  /// Deteksi transaksi penyesuaian / opname saldo (koreksi neraca, bukan pemasukan/pengeluaran riil).
+  static bool isOpnameTransaction(TransactionModel t) {
+    final d = t.description.toLowerCase();
+    final c = (t.categoryName ?? '').toLowerCase();
+    return d.contains('[opname]') ||
+        c.contains('opname') ||
+        c.contains('selisih kas');
+  }
+
+  /// Opname Pintar Dompet Tunai: pecah selisih ke beberapa kategori pengeluaran riil + sisa lupa masuk Opname Murni.
+  /// Seluruh transaksi tercatat dalam 1 entri Log Riwayat agar bisa di-Undo (Ctrl+Z) 1-klik.
+  Future<int> splitCashOpname({
+    required AccountModel account,
+    required int actualPhysicalBalance,
+    required List<({int? categoryId, int amount, String note})> splitExpenses,
+    String remainderNote = 'Sisa selisih opname tunai',
+  }) async {
+    final balanceBefore = account.balance;
+    final diff = actualPhysicalBalance - balanceBefore; // negatif jika uang berkurang
+    if (diff == 0) return 0;
+
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final createdIds = <int>[];
+    int splitTotal = 0;
+
+    // 1. Catat pecahan pengeluaran riil yang diingat pengguna
+    if (diff < 0) {
+      for (final item in splitExpenses) {
+        if (item.amount <= 0) continue;
+        final id = await addTransaction(
+          accountId: account.id!,
+          categoryId: item.categoryId,
+          type: 'expense',
+          amount: item.amount,
+          bookType: account.bookType,
+          date: today,
+          description: item.note.trim().isEmpty
+              ? 'Pecahan Opname Tunai'
+              : item.note.trim(),
+        );
+        createdIds.add(id);
+        splitTotal += item.amount;
+      }
+    }
+
+    // 2. Jika masih ada sisa selisih, catat sebagai Opname Murni (tidak mengotori Uang Masuk/Keluar)
+    final remainingDiff = diff + splitTotal;
+    if (remainingDiff != 0) {
+      final remType = remainingDiff > 0 ? 'income' : 'expense';
+      final cats = await getCategories(type: remType);
+      final opnameCat = cats
+              .where((c) => c.name.toLowerCase().contains('opname'))
+              .firstOrNull ??
+          cats
+              .where((c) => c.name.toLowerCase().contains('lain'))
+              .firstOrNull ??
+          cats.firstOrNull;
+      final id = await addTransaction(
+        accountId: account.id!,
+        categoryId: opnameCat?.id,
+        type: remType,
+        amount: remainingDiff.abs(),
+        bookType: account.bookType,
+        date: today,
+        description: '[Opname] $remainderNote',
+      );
+      createdIds.add(id);
+    }
+
+    if (createdIds.isNotEmpty) {
+      await ReconcileLogService.instance.recordLog(
+        accountId: account.id!,
+        accountName: account.name,
+        actionType: 'opname',
+        txIds: createdIds,
+        balanceBefore: balanceBefore,
+        balanceAfter: actualPhysicalBalance,
+        note: splitExpenses.isEmpty
+            ? remainderNote
+            : 'Split Opname (${splitExpenses.length} pos + sisa)',
+      );
+    }
+    return createdIds.length;
+  }
+
   Future<void> opnameAccountBalance({
     required AccountModel account,
     required int actualPhysicalBalance,
@@ -761,12 +875,14 @@ class FinanceService {
     ''', [month, year]);
 
     final spentRows = await db.rawQuery('''
-      SELECT category_id, COALESCE(SUM(amount), 0) AS spent
-      FROM transactions
-      WHERE deleted_at IS NULL
-        AND type = 'expense'
-        AND date LIKE ?
-      GROUP BY category_id
+      SELECT t.category_id, COALESCE(SUM(t.amount), 0) AS spent
+      FROM transactions t
+      LEFT JOIN categories c ON c.id = t.category_id
+      WHERE t.deleted_at IS NULL
+        AND t.type = 'expense'
+        AND t.date LIKE ?
+        AND $_notOpnameSql
+      GROUP BY t.category_id
     ''', ['$prefix%']);
 
     final spentMap = <int, int>{};
@@ -1481,6 +1597,7 @@ class FinanceService {
     int monthIncome = 0;
     int monthExpense = 0;
     for (final t in txs) {
+      if (isOpnameTransaction(t)) continue; // Opname = koreksi saldo, bukan arus kas riil
       if (t.type == 'income') monthIncome += t.amount;
       if (t.type == 'expense') monthExpense += t.amount;
     }
@@ -1613,18 +1730,23 @@ class FinanceService {
     for (int i = months - 1; i >= 0; i--) {
       final d = DateTime(ref.year, ref.month - i, 1);
       final prefix = '${d.year}-${d.month.toString().padLeft(2, '0')}';
-      final where = <String>['deleted_at IS NULL', 'date LIKE ?'];
+      final where = <String>[
+        't.deleted_at IS NULL',
+        't.date LIKE ?',
+        _notOpnameSql,
+      ];
       final args = <Object?>['$prefix%'];
       if (bookType != 'all' && bookType.isNotEmpty) {
-        where.add('book_type = ?');
+        where.add('t.book_type = ?');
         args.add(bookType);
       }
 
       final rows = await db.rawQuery('''
         SELECT
-          COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) AS inc,
-          COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) AS exp
-        FROM transactions
+          COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE 0 END), 0) AS inc,
+          COALESCE(SUM(CASE WHEN t.type = 'expense' THEN t.amount ELSE 0 END), 0) AS exp
+        FROM transactions t
+        LEFT JOIN categories c ON c.id = t.category_id
         WHERE ${where.join(' AND ')}
       ''', args);
 
@@ -1651,6 +1773,7 @@ class FinanceService {
       't.deleted_at IS NULL',
       "t.type = 'expense'",
       't.date LIKE ?',
+      _notOpnameSql,
     ];
     final args = <Object?>['$prefix%'];
     if (bookType != 'all' && bookType.isNotEmpty) {
@@ -1682,6 +1805,71 @@ class FinanceService {
         percentage: (total / grandTotal) * 100,
       );
     }).toList();
+  }
+
+  /// Ringkasan arus kas riil per bank/dompet (bersih dari Opname & transfer antar rekening sendiri).
+  Future<List<AccountCashflowItem>> getRealCashflowByAccount({
+    required String bookType,
+    required int month,
+    required int year,
+  }) async {
+    final accounts = await getAccounts(bookType: bookType);
+    final txs = await getTransactions(
+      bookType: bookType,
+      month: month,
+      year: year,
+      limit: 5000,
+    );
+
+    final incByAcc = <int, int>{};
+    final expByAcc = <int, int>{};
+    final catExpByAcc = <int, Map<String, int>>{};
+
+    for (final t in txs) {
+      if (t.type == 'transfer' || isOpnameTransaction(t)) continue;
+      if (t.type == 'income') {
+        incByAcc[t.accountId] = (incByAcc[t.accountId] ?? 0) + t.amount;
+      } else if (t.type == 'expense') {
+        expByAcc[t.accountId] = (expByAcc[t.accountId] ?? 0) + t.amount;
+        final catName = t.categoryName ?? 'Lainnya';
+        final map = catExpByAcc.putIfAbsent(t.accountId, () => {});
+        map[catName] = (map[catName] ?? 0) + t.amount;
+      }
+    }
+
+    final result = <AccountCashflowItem>[];
+    for (final a in accounts) {
+      final aid = a.id!;
+      final inc = incByAcc[aid] ?? 0;
+      final exp = expByAcc[aid] ?? 0;
+      if (inc == 0 && exp == 0 && a.balance == 0) continue;
+
+      String? topCat;
+      int topAmt = 0;
+      final cats = catExpByAcc[aid];
+      if (cats != null && cats.isNotEmpty) {
+        for (final e in cats.entries) {
+          if (e.value > topAmt) {
+            topAmt = e.value;
+            topCat = e.key;
+          }
+        }
+      }
+
+      result.add(AccountCashflowItem(
+        accountId: aid,
+        accountName: a.name,
+        accountType: a.type,
+        currentBalance: a.balance,
+        realIncome: inc,
+        realExpense: exp,
+        topExpenseCategory: topCat,
+        topExpenseAmount: topAmt,
+      ));
+    }
+
+    result.sort((a, b) => b.realExpense.compareTo(a.realExpense));
+    return result;
   }
 
   Future<File> exportMonthlyCsvReport({
