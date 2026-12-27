@@ -55,10 +55,21 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
       _incomeCats = incCats;
       _selectedAccountId = widget.initialAccountId ??
           (accounts.isNotEmpty ? accounts.first.id : null);
-      _defaultExpenseCatId = expCats.isNotEmpty ? expCats.first.id : null;
-      _defaultIncomeCatId = incCats.isNotEmpty ? incCats.first.id : null;
+      _defaultExpenseCatId = _pickFallbackCategoryId(expCats);
+      _defaultIncomeCatId = _pickFallbackCategoryId(incCats);
       _loading = false;
     });
+  }
+
+  int? _pickFallbackCategoryId(List<CategoryModel> cats) {
+    if (cats.isEmpty) return null;
+    for (final c in cats) {
+      if (RegExp(r'lain-?lain|other|umum', caseSensitive: false)
+          .hasMatch(c.name)) {
+        return c.id;
+      }
+    }
+    return cats.first.id;
   }
 
   AccountModel? get _selectedAccount {
@@ -849,62 +860,171 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                               ),
                             ),
                             const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: DropdownButtonFormField<int>(
-                                    initialValue: _defaultExpenseCatId,
-                                    isDense: true,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Kategori Keluar',
-                                      contentPadding: EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 8,
-                                      ),
+                            // Ringkasan pembagian kategori otomatis untuk baris terpilih
+                            Builder(
+                              builder: (_) {
+                                final sel = allRows
+                                    .where((r) =>
+                                        r.selected &&
+                                        !r.isAbsorbedAdminFee &&
+                                        !r.importAsTransfer)
+                                    .toList();
+                                final counts = <String, int>{};
+                                for (final r in sel) {
+                                  final cid = r.categoryId ??
+                                      (r.type == 'income'
+                                          ? _defaultIncomeCatId
+                                          : _defaultExpenseCatId);
+                                  final cname =
+                                      _categoryNameById(cid, r.type) ??
+                                          'Lain-lain';
+                                  counts[cname] = (counts[cname] ?? 0) + 1;
+                                }
+                                final sortedEntries = counts.entries.toList()
+                                  ..sort((a, b) => b.value.compareTo(a.value));
+                                if (sortedEntries.isEmpty) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.subtleBg(context),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: AppColors.cardBorder(context),
                                     ),
-                                    items: _expenseCats
-                                        .map((c) => DropdownMenuItem(
-                                              value: c.id,
-                                              child: Text(
-                                                c.name,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(fontSize: 12),
-                                              ),
-                                            ))
-                                        .toList(),
-                                    onChanged: (v) =>
-                                        setState(() => _defaultExpenseCatId = v),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: DropdownButtonFormField<int>(
-                                    initialValue: _defaultIncomeCatId,
-                                    isDense: true,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Kategori Masuk',
-                                      contentPadding: EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 8,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '✨ Kategori Otomatis (${sel.length} mutasi terpilih · ketuk baris jika ingin ubah):',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.mutedText(context),
+                                        ),
                                       ),
-                                    ),
-                                    items: _incomeCats
-                                        .map((c) => DropdownMenuItem(
-                                              value: c.id,
-                                              child: Text(
-                                                c.name,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(fontSize: 12),
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 5,
+                                        children: sortedEntries
+                                            .map(
+                                              (e) => Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                  vertical: 3,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.primary
+                                                      .withValues(alpha: 0.12),
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                ),
+                                                child: Text(
+                                                  '${e.value}× ${e.key}',
+                                                  style: const TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: AppColors.primary,
+                                                  ),
+                                                ),
                                               ),
-                                            ))
-                                        .toList(),
-                                    onChanged: (v) =>
-                                        setState(() => _defaultIncomeCatId = v),
+                                            )
+                                            .toList(),
+                                      ),
+                                    ],
                                   ),
-                                ),
-                              ],
+                                );
+                              },
                             ),
-                            const SizedBox(height: 10),
+                            Theme(
+                              data: Theme.of(context)
+                                  .copyWith(dividerColor: Colors.transparent),
+                              child: ExpansionTile(
+                                tilePadding: EdgeInsets.zero,
+                                dense: true,
+                                title: Text(
+                                  'Kategori Cadangan (hanya jika tidak terdeteksi)',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.mutedText(context),
+                                  ),
+                                ),
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: DropdownButtonFormField<int>(
+                                            initialValue: _defaultExpenseCatId,
+                                            isDense: true,
+                                            decoration: const InputDecoration(
+                                              labelText: 'Cadangan Keluar',
+                                              contentPadding:
+                                                  EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 8,
+                                              ),
+                                            ),
+                                            items: _expenseCats
+                                                .map((c) => DropdownMenuItem(
+                                                      value: c.id,
+                                                      child: Text(
+                                                        c.name,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                            fontSize: 12),
+                                                      ),
+                                                    ))
+                                                .toList(),
+                                            onChanged: (v) => setState(() =>
+                                                _defaultExpenseCatId = v),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: DropdownButtonFormField<int>(
+                                            initialValue: _defaultIncomeCatId,
+                                            isDense: true,
+                                            decoration: const InputDecoration(
+                                              labelText: 'Cadangan Masuk',
+                                              contentPadding:
+                                                  EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 8,
+                                              ),
+                                            ),
+                                            items: _incomeCats
+                                                .map((c) => DropdownMenuItem(
+                                                      value: c.id,
+                                                      child: Text(
+                                                        c.name,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                            fontSize: 12),
+                                                      ),
+                                                    ))
+                                                .toList(),
+                                            onChanged: (v) => setState(() =>
+                                                _defaultIncomeCatId = v),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 6),
                             Wrap(
                               spacing: 6,
                               runSpacing: 6,
@@ -1097,31 +1217,31 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                                                 vertical: 2,
                                               ),
                                               decoration: BoxDecoration(
-                                                color: (row.categoryId != null
-                                                        ? (row.isAutoCategorized
-                                                            ? AppColors.income
-                                                            : AppColors.primary)
-                                                        : (row.isOpaqueQris
-                                                            ? AppColors.warning
+                                                color: (row.isOpaqueQris
+                                                        ? AppColors.warning
+                                                        : (row.categoryId != null
+                                                            ? (row.isAutoCategorized
+                                                                ? AppColors.income
+                                                                : AppColors.primary)
                                                             : Colors.blueGrey))
                                                     .withValues(alpha: 0.14),
                                                 borderRadius: BorderRadius.circular(6),
                                               ),
                                               child: Text(
-                                                row.categoryId != null
-                                                    ? '🏷️ ${_categoryNameById(row.categoryId, row.type) ?? 'Kategori'}${row.isAutoCategorized ? ' (Auto)' : ''} ▾'
-                                                    : (row.isOpaqueQris
-                                                        ? '⚠️ QRIS: Pilih Kategori ▾'
-                                                        : '🏷️ Default · Ubah ▾'),
+                                                row.isOpaqueQris
+                                                    ? '⚠️ QRIS → ${_categoryNameById(row.categoryId, row.type) ?? 'Lain-lain'} ▾'
+                                                    : (row.categoryId != null
+                                                        ? '🏷️ ${_categoryNameById(row.categoryId, row.type) ?? 'Kategori'}${row.isAutoCategorized ? ' (Auto)' : ''} ▾'
+                                                        : '🏷️ Cadangan · Ubah ▾'),
                                                 style: TextStyle(
                                                   fontSize: 9.5,
                                                   fontWeight: FontWeight.w800,
-                                                  color: row.categoryId != null
-                                                      ? (row.isAutoCategorized
-                                                          ? AppColors.income
-                                                          : AppColors.primary)
-                                                      : (row.isOpaqueQris
-                                                          ? AppColors.warning
+                                                  color: row.isOpaqueQris
+                                                      ? AppColors.warning
+                                                      : (row.categoryId != null
+                                                          ? (row.isAutoCategorized
+                                                              ? AppColors.income
+                                                              : AppColors.primary)
                                                           : Colors.blueGrey),
                                                 ),
                                               ),

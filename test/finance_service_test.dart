@@ -241,19 +241,20 @@ Saldo Awal Total Transaksi Debet Total Transaksi Kredit Saldo Akhir
         expenseCats: const [
           CategoryModel(id: 1, syncUuid: 'c1', name: 'Makan Harian', type: 'expense', updatedAt: ''),
           CategoryModel(id: 2, syncUuid: 'c2', name: 'Bensin & BBM', type: 'expense', updatedAt: ''),
-          CategoryModel(id: 3, syncUuid: 'c3', name: 'Kesehatan & Obat', type: 'expense', updatedAt: ''),
+          CategoryModel(id: 3, syncUuid: 'c3', name: 'Kesehatan', type: 'expense', updatedAt: ''),
+          CategoryModel(id: 4, syncUuid: 'c4', name: 'Lain-lain (Pengeluaran)', type: 'expense', updatedAt: ''),
         ],
         incomeCats: const [
-          CategoryModel(id: 10, syncUuid: 'c10', name: 'Gaji', type: 'income', updatedAt: ''),
+          CategoryModel(id: 10, syncUuid: 'c10', name: 'Gaji & Upah', type: 'income', updatedAt: ''),
         ],
       );
       expect(parsed.rows[0].categoryId, 1); // KANTIN BERKAH -> Makan Harian
       expect(parsed.rows[0].isAutoCategorized, isTrue);
-      expect(parsed.rows[1].isOpaqueQris, isTrue); // QRISRNS... -> ditandai perlu pilih
-      expect(parsed.rows[1].categoryId, isNull);
+      expect(parsed.rows[1].isOpaqueQris, isTrue); // QRISRNS... -> ditandai QRIS anonim & diarahkan ke Lain-lain
+      expect(parsed.rows[1].categoryId, 4);
       expect(parsed.rows[2].categoryId, 2); // SPBU -> Bensin & BBM
-      expect(parsed.rows[3].categoryId, 3); // APOTEK -> Kesehatan & Obat
-      expect(parsed.rows[4].categoryId, 10); // SALARY -> Gaji
+      expect(parsed.rows[3].categoryId, 3); // APOTEK -> Kesehatan
+      expect(parsed.rows[4].categoryId, 10); // SALARY -> Gaji & Upah
     });
 
     test('parse CSV mutasi bank standar dengan saldo akhir', () {

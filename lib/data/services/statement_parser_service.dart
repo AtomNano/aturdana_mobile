@@ -1209,22 +1209,35 @@ class StatementParserService {
         RegExp(r'^\d{8,}[A-Z]?(?:\s+\d{5,8})?$').hasMatch(s);
   }
 
-  /// Saran kategori bawaan otomatis untuk merchant Indonesia (berjalan setelah Smart Rules pengguna).
-  /// Baris QRIS tanpa nama toko TIDAK ditebak ngawur, melainkan ditandai `isOpaqueQris = true`.
+  /// Saran kategori bawaan otomatis untuk merchant & pola mutasi bank Indonesia
+  /// (berjalan setelah Smart Rules pengguna).
+  /// Kode QRIS BRI tanpa nama toko ditandai `isOpaqueQris = true` dan otomatis diarahkan ke
+  /// kategori `Lain-lain (Pengeluaran)` agar tidak mengotori kategori `Makan Harian` dan tetap bisa diimpor 1-klik.
   static void applyBuiltInCategorySuggestions({
     required List<StatementMutationRow> rows,
     required List<CategoryModel> expenseCats,
     required List<CategoryModel> incomeCats,
   }) {
     for (final row in rows) {
+      final pool = row.type == 'income' ? incomeCats : expenseCats;
+
       if (isOpaqueQrisDescription(row.description)) {
         row.isOpaqueQris = true;
+        if (row.categoryId == null) {
+          final fallbackOther = _findCategoryByPattern(
+            pool,
+            RegExp(r'lain-?lain|other|umum'),
+          );
+          if (fallbackOther != null) {
+            row.categoryId = fallbackOther;
+            row.isAutoCategorized = true;
+          }
+        }
         continue;
       }
       // Jangan timpa kategori yang sudah dicocokkan oleh Smart Rules / pilihan manual pengguna
       if (row.categoryId != null) continue;
 
-      final pool = row.type == 'income' ? incomeCats : expenseCats;
       final suggestedId = _matchCategoryByKeywords(
         descLower: row.description.toLowerCase(),
         type: row.type,
@@ -1238,54 +1251,84 @@ class StatementParserService {
     }
   }
 
+  static int? _findCategoryByPattern(
+    List<CategoryModel> categories,
+    RegExp pattern,
+  ) {
+    for (final c in categories) {
+      if (pattern.hasMatch(c.name.toLowerCase())) return c.id;
+    }
+    return null;
+  }
+
   static int? _matchCategoryByKeywords({
     required String descLower,
     required String type,
     required int amount,
     required List<CategoryModel> categories,
   }) {
-    int? findCat(RegExp catNamePattern) {
-      for (final c in categories) {
-        if (catNamePattern.hasMatch(c.name.toLowerCase())) return c.id;
-      }
-      return null;
-    }
+    int? findCat(RegExp catNamePattern) =>
+        _findCategoryByPattern(categories, catNamePattern);
 
     if (type == 'income') {
       if (RegExp(r'salary|gaji|payroll|upah|honor|thr').hasMatch(descLower)) {
         return findCat(RegExp(r'gaji|upah|salary'));
       }
-      if (RegExp(r'bonus|insentif|cashback|refund|hadiah').hasMatch(descLower)) {
-        return findCat(RegExp(r'bonus|hadiah|refund|cashback'));
+      if (RegExp(r'espj|tunjangan|insentif|bonus|komisi').hasMatch(descLower)) {
+        return findCat(RegExp(r'tunjangan|insentif|bonus|komisi'));
       }
-      if (RegExp(r'dividen|bunga|invest|reksadana').hasMatch(descLower)) {
-        return findCat(RegExp(r'dividen|invest|bunga'));
+      if (RegExp(r'cashback|refund|reimburse').hasMatch(descLower)) {
+        return findCat(RegExp(r'cashback|refund'));
       }
-      if (RegExp(r'proyek|freelance|klien|invoice|omset|usaha').hasMatch(descLower)) {
-        return findCat(RegExp(r'freelance|bisnis|usaha|proyek'));
+      if (RegExp(r'dividen|bunga|invest|reksadana|bagi hasil').hasMatch(descLower)) {
+        return findCat(RegExp(r'dividen|invest|bunga|bagi hasil'));
       }
-      return null;
+      if (RegExp(r'proyek|freelance|klien|invoice|omset|usaha|penjualan').hasMatch(descLower)) {
+        return findCat(RegExp(r'proyek|freelance|omset|penjualan|usaha'));
+      }
+      if (RegExp(r'transfer\s*dari|bi-?fast\s*dari|dana\d+|ovo|gopay|shopeepay|kiriman|setor').hasMatch(descLower)) {
+        return findCat(RegExp(r'tran?s?fer|kiriman|hadiah')) ??
+            findCat(RegExp(r'lain-?lain'));
+      }
+      return findCat(RegExp(r'lain-?lain|kiriman|tran?s?fer'));
     }
 
     // Kategori pengeluaran spesifik satu-satu sesuai standar AturDana
+    // 1. Biaya Admin Bank (dipisahkan dari Cicilan!)
+    if (RegExp(r'admin\s*fee|monthly\s*fee|biaya\s*admin|biaya\s*transfer|biaya\s*bulanan').hasMatch(descLower) ||
+        (RegExp(r'bi-?fast|atmstrprm').hasMatch(descLower) && amount <= 10000)) {
+      return findCat(RegExp(r'admin\s*bank|biaya\s*admin|admin')) ??
+          findCat(RegExp(r'cicil|tagihan|lain-?lain'));
+    }
+    // 2. Cicilan & Angsuran
+    if (RegExp(r'spaylater|paylater|kredivo|akulaku|cicilan|angsuran|kredit|briva').hasMatch(descLower)) {
+      return findCat(RegExp(r'cicil|angsuran|tagihan'));
+    }
+    // 3. Bensin & BBM
     if (RegExp(r'spbu|pertamina|pertalite|pertamax|bensin|bbm|shell|kinantan').hasMatch(descLower)) {
       return findCat(RegExp(r'bensin|bbm'));
     }
+    // 4. Kesehatan & Obat
     if (RegExp(r'apotek|apotik|kimia farma|k24|klinik|rumah sakit|dokter|medica|medika|obat|bpjs|halodoc').hasMatch(descLower)) {
-      return findCat(RegExp(r'sehat|obat|medis'));
+      return findCat(RegExp(r'kesehatan|sehat|obat|medis'));
     }
+    // 5. Makan Harian
     if (RegExp(r'kantin|bakso|kebab|resto|warung|warteg|makan|ayam|sate|padang|mie|soto|nasi|gofood|grabfood|shopeefood|mcd|kfc|hokben|pizza|burger').hasMatch(descLower)) {
       return findCat(RegExp(r'makan'));
     }
+    // 6. Jajan, Kopi & Minuman
     if (RegExp(r'kopi|coffee|cafe|kafe|chatime|mixue|kenangan|fore|starbucks|minuman|snack|roti|bakery|martabak').hasMatch(descLower)) {
       return findCat(RegExp(r'jajan|kopi|minum'));
     }
+    // 7. Belanja Dapur & Sembako
     if (RegExp(r'swalayan|indomaret|alfamart|alfamidi|superindo|hypermart|pasar|sembako|grocer|sayur|buah|mart\b').hasMatch(descLower)) {
       return findCat(RegExp(r'dapur|sembako|belanja'));
     }
+    // 8. Transportasi & Ojol
     if (RegExp(r'gojek|grab|maxim|parkir|tol\b|kereta|kai\b|pesawat|tiket|travel|damri').hasMatch(descLower)) {
       return findCat(RegExp(r'transport|ojol'));
     }
+    // 9. Listrik, Air, Pulsa, WiFi
     if (RegExp(r'pln|listrik|token').hasMatch(descLower)) {
       return findCat(RegExp(r'listrik'));
     }
@@ -1298,13 +1341,19 @@ class StatementParserService {
     if (RegExp(r'indihome|biznet|myrepublic|firstmedia|wifi|iconnet').hasMatch(descLower)) {
       return findCat(RegExp(r'wifi|internet'));
     }
-    if (RegExp(r'spaylater|paylater|kredivo|akulaku|cicilan|kredit|admin fee|monthly fee|biaya admin').hasMatch(descLower) ||
-        (RegExp(r'bi-fast|atmstrprm').hasMatch(descLower) && amount <= 10000)) {
-      return findCat(RegExp(r'admin|cicil|tagihan'));
+    // 10. Laundry / Kebersihan / Belanja Online / Bangunan / Transfer ke orang lain
+    if (RegExp(r'laundry|londri|cuci').hasMatch(descLower)) {
+      return findCat(RegExp(r'laundry|kebersihan'));
+    }
+    if (RegExp(r'shopee|tokopedia|lazada|blibli|tiktok\s*shop').hasMatch(descLower)) {
+      return findCat(RegExp(r'belanja\s*online|pakaian'));
     }
     if (RegExp(r'toko bangunan|bangunan|perabot|kos\b|kontrak|sewa rumah').hasMatch(descLower)) {
-      return findCat(RegExp(r'rumah|kos|belanja|lain'));
+      return findCat(RegExp(r'rumah|kos|operasional|lain-?lain'));
     }
-    return null;
+    if (RegExp(r'transfer\s*ke|bi-?fast\s*ke|atmstrprm').hasMatch(descLower)) {
+      return findCat(RegExp(r'lain-?lain|operasional'));
+    }
+    return findCat(RegExp(r'lain-?lain'));
   }
 }
