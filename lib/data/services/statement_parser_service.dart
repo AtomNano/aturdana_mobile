@@ -15,7 +15,7 @@ class PdfPasswordRequiredException implements Exception {
 class StatementMutationRow {
   final String date; // YYYY-MM-DD
   final String? time; // HH:MM[:SS]
-  final String description;
+  String description;
   final String type; // expense | income
   final int amount;
   final int? runningBalance;
@@ -24,6 +24,8 @@ class StatementMutationRow {
   int? categoryId;
   String? bookType;
   String? matchedRuleKeyword;
+  bool isOpaqueQris;
+  bool isAutoCategorized;
   int pairedAdminFee;
   int? suggestedTransferAccountId;
   String? suggestedTransferAccountName;
@@ -42,6 +44,8 @@ class StatementMutationRow {
     this.categoryId,
     this.bookType,
     this.matchedRuleKeyword,
+    this.isOpaqueQris = false,
+    this.isAutoCategorized = false,
     this.pairedAdminFee = 0,
     this.suggestedTransferAccountId,
     this.suggestedTransferAccountName,
@@ -1196,5 +1200,111 @@ class StatementParserService {
     }
     final digits = s.replaceAll(RegExp(r'[^0-9]'), '');
     return int.tryParse(digits) ?? 0;
+  }
+
+  /// Mendeteksi kode QRIS / referensi bank tanpa nama merchant (mis. QRIS263307557450#9360000210124368106).
+  static bool isOpaqueQrisDescription(String description) {
+    final s = description.trim().toUpperCase();
+    return RegExp(r'^QRIS(?:RNS)?\s*\d{6,}(?:#\d+)?(?:\s+[A-Z0-9]{4,10})?$').hasMatch(s) ||
+        RegExp(r'^\d{8,}[A-Z]?(?:\s+\d{5,8})?$').hasMatch(s);
+  }
+
+  /// Saran kategori bawaan otomatis untuk merchant Indonesia (berjalan setelah Smart Rules pengguna).
+  /// Baris QRIS tanpa nama toko TIDAK ditebak ngawur, melainkan ditandai `isOpaqueQris = true`.
+  static void applyBuiltInCategorySuggestions({
+    required List<StatementMutationRow> rows,
+    required List<CategoryModel> expenseCats,
+    required List<CategoryModel> incomeCats,
+  }) {
+    for (final row in rows) {
+      if (isOpaqueQrisDescription(row.description)) {
+        row.isOpaqueQris = true;
+        continue;
+      }
+      // Jangan timpa kategori yang sudah dicocokkan oleh Smart Rules / pilihan manual pengguna
+      if (row.categoryId != null) continue;
+
+      final pool = row.type == 'income' ? incomeCats : expenseCats;
+      final suggestedId = _matchCategoryByKeywords(
+        descLower: row.description.toLowerCase(),
+        type: row.type,
+        amount: row.amount,
+        categories: pool,
+      );
+      if (suggestedId != null) {
+        row.categoryId = suggestedId;
+        row.isAutoCategorized = true;
+      }
+    }
+  }
+
+  static int? _matchCategoryByKeywords({
+    required String descLower,
+    required String type,
+    required int amount,
+    required List<CategoryModel> categories,
+  }) {
+    int? findCat(RegExp catNamePattern) {
+      for (final c in categories) {
+        if (catNamePattern.hasMatch(c.name.toLowerCase())) return c.id;
+      }
+      return null;
+    }
+
+    if (type == 'income') {
+      if (RegExp(r'salary|gaji|payroll|upah|honor|thr').hasMatch(descLower)) {
+        return findCat(RegExp(r'gaji|upah|salary'));
+      }
+      if (RegExp(r'bonus|insentif|cashback|refund|hadiah').hasMatch(descLower)) {
+        return findCat(RegExp(r'bonus|hadiah|refund|cashback'));
+      }
+      if (RegExp(r'dividen|bunga|invest|reksadana').hasMatch(descLower)) {
+        return findCat(RegExp(r'dividen|invest|bunga'));
+      }
+      if (RegExp(r'proyek|freelance|klien|invoice|omset|usaha').hasMatch(descLower)) {
+        return findCat(RegExp(r'freelance|bisnis|usaha|proyek'));
+      }
+      return null;
+    }
+
+    // Kategori pengeluaran spesifik satu-satu sesuai standar AturDana
+    if (RegExp(r'spbu|pertamina|pertalite|pertamax|bensin|bbm|shell|kinantan').hasMatch(descLower)) {
+      return findCat(RegExp(r'bensin|bbm'));
+    }
+    if (RegExp(r'apotek|apotik|kimia farma|k24|klinik|rumah sakit|dokter|medica|medika|obat|bpjs|halodoc').hasMatch(descLower)) {
+      return findCat(RegExp(r'sehat|obat|medis'));
+    }
+    if (RegExp(r'kantin|bakso|kebab|resto|warung|warteg|makan|ayam|sate|padang|mie|soto|nasi|gofood|grabfood|shopeefood|mcd|kfc|hokben|pizza|burger').hasMatch(descLower)) {
+      return findCat(RegExp(r'makan'));
+    }
+    if (RegExp(r'kopi|coffee|cafe|kafe|chatime|mixue|kenangan|fore|starbucks|minuman|snack|roti|bakery|martabak').hasMatch(descLower)) {
+      return findCat(RegExp(r'jajan|kopi|minum'));
+    }
+    if (RegExp(r'swalayan|indomaret|alfamart|alfamidi|superindo|hypermart|pasar|sembako|grocer|sayur|buah|mart\b').hasMatch(descLower)) {
+      return findCat(RegExp(r'dapur|sembako|belanja'));
+    }
+    if (RegExp(r'gojek|grab|maxim|parkir|tol\b|kereta|kai\b|pesawat|tiket|travel|damri').hasMatch(descLower)) {
+      return findCat(RegExp(r'transport|ojol'));
+    }
+    if (RegExp(r'pln|listrik|token').hasMatch(descLower)) {
+      return findCat(RegExp(r'listrik'));
+    }
+    if (RegExp(r'pdam|galon|air bersih').hasMatch(descLower)) {
+      return findCat(RegExp(r'\bair\b'));
+    }
+    if (RegExp(r'pulsa|telkomsel|indosat|smartfren|paket data|kuota|by\.u').hasMatch(descLower)) {
+      return findCat(RegExp(r'pulsa|paket|data'));
+    }
+    if (RegExp(r'indihome|biznet|myrepublic|firstmedia|wifi|iconnet').hasMatch(descLower)) {
+      return findCat(RegExp(r'wifi|internet'));
+    }
+    if (RegExp(r'spaylater|paylater|kredivo|akulaku|cicilan|kredit|admin fee|monthly fee|biaya admin').hasMatch(descLower) ||
+        (RegExp(r'bi-fast|atmstrprm').hasMatch(descLower) && amount <= 10000)) {
+      return findCat(RegExp(r'admin|cicil|tagihan'));
+    }
+    if (RegExp(r'toko bangunan|bangunan|perabot|kos\b|kontrak|sewa rumah').hasMatch(descLower)) {
+      return findCat(RegExp(r'rumah|kos|belanja|lain'));
+    }
+    return null;
   }
 }

@@ -168,12 +168,19 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
     );
     StatementParserService.markExistingDuplicates(result.rows, existing);
 
-    // Fase 1: Terapkan Aturan Pintar (Smart Rules)
+    // Fase 1: Terapkan Aturan Pintar (Smart Rules) milik pengguna
     final rules = await SmartRuleService.instance.getRules(activeOnly: true);
     SmartRuleService.applyRulesToRows(
       rows: result.rows,
       rules: rules,
       accountId: accId,
+    );
+
+    // Fase 1b: Saran Kategori Bawaan Otomatis (merchant Indonesia) + penandaan QRIS tanpa nama
+    StatementParserService.applyBuiltInCategorySuggestions(
+      rows: result.rows,
+      expenseCats: _expenseCats,
+      incomeCats: _incomeCats,
     );
 
     // Fase 2: Deteksi Pindah Saldo Antar Rekening Sendiri + Admin BI-Fast
@@ -184,6 +191,168 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
       allAccounts: _accounts,
       otherAccountsTxs: allTxs,
     );
+  }
+
+  String? _categoryNameById(int? id, String type) {
+    if (id == null) return null;
+    final list = type == 'income' ? _incomeCats : _expenseCats;
+    for (final c in list) {
+      if (c.id == id) return c.name;
+    }
+    return null;
+  }
+
+  Future<void> _editRowCategoryAndNote(StatementMutationRow row) async {
+    final cats = row.type == 'income' ? _incomeCats : _expenseCats;
+    final descCtrl = TextEditingController(text: row.description);
+    int? chosenCatId = row.categoryId ??
+        (row.type == 'income' ? _defaultIncomeCatId : _defaultExpenseCatId);
+    bool saveAsRule = false;
+
+    final applied = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+            decoration: BoxDecoration(
+              color: AppColors.cardBg(ctx),
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.cardBorder(ctx),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Atur Kategori & Catatan',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.titleText(ctx),
+                        ),
+                      ),
+                      Text(
+                        '${row.type == 'income' ? '+' : '-'}${RupiahFormatter.format(row.amount)}',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: row.type == 'income'
+                              ? AppColors.income
+                              : AppColors.expense,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: descCtrl,
+                    decoration: InputDecoration(
+                      labelText: row.isOpaqueQris
+                          ? 'Ganti Kode QRIS dengan Catatan (opsional)'
+                          : 'Keterangan Transaksi',
+                      hintText: 'Contoh: Makan Siang / Kopi / Parkir',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Pilih Kategori (${row.type == 'income' ? 'Pemasukan' : 'Pengeluaran'}):',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.mutedText(ctx),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: cats.map((c) {
+                      final active = chosenCatId == c.id;
+                      return ChoiceChip(
+                        label: Text(c.name, style: const TextStyle(fontSize: 11.5)),
+                        selected: active,
+                        onSelected: (_) => setSheet(() => chosenCatId = c.id),
+                      );
+                    }).toList(),
+                  ),
+                  if (!row.isOpaqueQris) ...[
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: saveAsRule,
+                      onChanged: (v) => setSheet(() => saveAsRule = v ?? false),
+                      title: const Text(
+                        'Ingat kategori ini untuk merchant serupa bulan depan',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Terapkan ke Baris Ini'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (applied == true) {
+      final newDesc = descCtrl.text.trim();
+      setState(() {
+        if (newDesc.isNotEmpty) {
+          row.description = newDesc;
+          row.isOpaqueQris = StatementParserService.isOpaqueQrisDescription(newDesc);
+        }
+        row.categoryId = chosenCatId;
+        row.isAutoCategorized = false;
+      });
+      if (saveAsRule && chosenCatId != null && !row.isOpaqueQris) {
+        final kw = SmartRuleService.suggestKeywordFromDescription(row.description);
+        if (kw.isNotEmpty) {
+          await SmartRuleService.instance.saveRule(
+            keyword: kw,
+            accountId: _selectedAccountId,
+            direction: row.type,
+            categoryId: chosenCatId,
+          );
+          if (_parsed != null) await _rematchDuplicates(_parsed!);
+          if (mounted) {
+            setState(() {});
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Aturan "$kw" disimpan untuk impor berikutnya ✓')),
+            );
+          }
+        }
+      }
+    }
   }
 
   Future<void> _quickCreateRuleForRow(StatementMutationRow row) async {
@@ -914,6 +1083,46 @@ class _StatementReconcileScreenState extends State<StatementReconcileScreen> {
                                                   color: isTrf
                                                       ? AppColors.transfer
                                                       : Colors.blueGrey,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        if (!row.isAbsorbedAdminFee && !isTrf)
+                                          InkWell(
+                                            borderRadius: BorderRadius.circular(6),
+                                            onTap: () => _editRowCategoryAndNote(row),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 7,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: (row.categoryId != null
+                                                        ? (row.isAutoCategorized
+                                                            ? AppColors.income
+                                                            : AppColors.primary)
+                                                        : (row.isOpaqueQris
+                                                            ? AppColors.warning
+                                                            : Colors.blueGrey))
+                                                    .withValues(alpha: 0.14),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                row.categoryId != null
+                                                    ? '🏷️ ${_categoryNameById(row.categoryId, row.type) ?? 'Kategori'}${row.isAutoCategorized ? ' (Auto)' : ''} ▾'
+                                                    : (row.isOpaqueQris
+                                                        ? '⚠️ QRIS: Pilih Kategori ▾'
+                                                        : '🏷️ Default · Ubah ▾'),
+                                                style: TextStyle(
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: row.categoryId != null
+                                                      ? (row.isAutoCategorized
+                                                          ? AppColors.income
+                                                          : AppColors.primary)
+                                                      : (row.isOpaqueQris
+                                                          ? AppColors.warning
+                                                          : Colors.blueGrey),
                                                 ),
                                               ),
                                             ),

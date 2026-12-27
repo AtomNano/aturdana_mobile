@@ -1,4 +1,5 @@
 import 'package:atur_dana_mobile/data/db/database_helper.dart';
+import 'package:atur_dana_mobile/data/models/models.dart';
 import 'package:atur_dana_mobile/data/services/app_updater_service.dart';
 import 'package:atur_dana_mobile/data/services/finance_service.dart';
 import 'package:atur_dana_mobile/data/services/receipt_scanner_service.dart';
@@ -224,6 +225,35 @@ Saldo Awal Total Transaksi Debet Total Transaksi Kredit Saldo Akhir
       expect(parsed.rows[2].amount, 6000);
       expect(parsed.rows[3].type, 'income');
       expect(parsed.rows[3].amount, 4320000);
+    });
+
+    test('auto-categorizer bawaan BRImo & penandaan QRIS anonim tanpa tebak ngawur', () {
+      const sampleBri = '''
+01/12/26 07:52:42 Pembayaran QRIS KANTIN BERKAH 8888105 7,000.00 0.00 1,469,717.00
+01/12/26 18:02:06 QRISRNS262857365517#9360000210124368106 8888168 20,000.00 0.00 1,449,717.00
+15/12/26 19:04:02 Pembayaran QRIS SPBU PD KINANTAN 1 8888077 75,000.00 0.00 280,826.00
+02/12/26 21:41:47 Pembayaran QRIS APOTEK ANDALAS MEDICA 8888357 340,000.00 0.00 1,037,825.00
+23/12/26 06:00:38 SALARY DESEMBER 2026 BRI REPO 3 CMSPYRL 0.00 4,320,000.00 4,355,126.00
+''';
+      final parsed = StatementParserService.parseStatementText(sampleBri);
+      StatementParserService.applyBuiltInCategorySuggestions(
+        rows: parsed.rows,
+        expenseCats: const [
+          CategoryModel(id: 1, syncUuid: 'c1', name: 'Makan Harian', type: 'expense', updatedAt: ''),
+          CategoryModel(id: 2, syncUuid: 'c2', name: 'Bensin & BBM', type: 'expense', updatedAt: ''),
+          CategoryModel(id: 3, syncUuid: 'c3', name: 'Kesehatan & Obat', type: 'expense', updatedAt: ''),
+        ],
+        incomeCats: const [
+          CategoryModel(id: 10, syncUuid: 'c10', name: 'Gaji', type: 'income', updatedAt: ''),
+        ],
+      );
+      expect(parsed.rows[0].categoryId, 1); // KANTIN BERKAH -> Makan Harian
+      expect(parsed.rows[0].isAutoCategorized, isTrue);
+      expect(parsed.rows[1].isOpaqueQris, isTrue); // QRISRNS... -> ditandai perlu pilih
+      expect(parsed.rows[1].categoryId, isNull);
+      expect(parsed.rows[2].categoryId, 2); // SPBU -> Bensin & BBM
+      expect(parsed.rows[3].categoryId, 3); // APOTEK -> Kesehatan & Obat
+      expect(parsed.rows[4].categoryId, 10); // SALARY -> Gaji
     });
 
     test('parse CSV mutasi bank standar dengan saldo akhir', () {
